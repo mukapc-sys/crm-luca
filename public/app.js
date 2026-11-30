@@ -488,6 +488,18 @@ async function montarPlano(anamneseId, pacienteId) {
 }
 
 
+/* Qual código esta aba está rodando. O navegador guarda o app.js e continua
+   servindo o antigo mesmo depois de publicar: o sistema no ar fica novo e a
+   tela, velha — e de fora as duas coisas parecem iguais. Com a versão escrita
+   aqui, dá para saber em dois segundos se o que está na tela é o que subiu. */
+function versaoDoApp() {
+  const s = [...document.querySelectorAll('script')]
+    .map((x) => x.getAttribute('src') || '')
+    .find((x) => x.includes('app.js'));
+  const m = /[?&]v=([^&]+)/.exec(s || '');
+  return m ? decodeURIComponent(m[1]) : 'sem versão';
+}
+
 /* Apagar paciente. Pede o nome digitado em vez de "tem certeza?": vai embora
    consulta, anamnese, contrato, parcela, pagamento e anexo, e não tem desfazer.
    Para a mesma pessoa em dois cadastros, unir é melhor — e a tela diz isso. */
@@ -4451,7 +4463,9 @@ async function waEnviar(pacienteId, chave, ctx, aposEnviar) {
 async function telaConfig() {
   const { settings } = await api('/settings');
   $('#tela').innerHTML = `
-    <div class="topo"><div><h1>Configurações</h1><p>Ajustes gerais e importação de dados</p></div></div>
+    <div class="topo"><div><h1>Configurações</h1>
+      <p>Ajustes gerais e importação de dados · versão do sistema
+        <b id="cfVersao">${esc(versaoDoApp())}</b></p></div></div>
 
     <div class="grid g2">
       <div class="card">
