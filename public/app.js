@@ -1583,6 +1583,7 @@ async function abrirPaciente(id, aba) {
   const dif = primeiro && ultimo ? (ultimo - primeiro) : null;
 
   const corpo = `
+    ${tiraDoPaciente(p, ultimo)}
     ${faixaAlertas(d.alertas, p.id)}
 
     <div class="abas" id="abasPac">
@@ -1598,11 +1599,14 @@ async function abrirPaciente(id, aba) {
       <div class="grid g2" style="margin-bottom:12px">
         <div class="kpi"><span>Situação</span><b style="font-size:19px"><span class="tag ${p.status}">${p.status}</span></b></div>
         <div class="kpi"><span>Evolução de peso</span>
-          <b style="font-size:19px">${ultimo ? ultimo + ' kg' : '—'}
-            ${dif != null ? `<small style="color:${dif < 0 ? 'var(--ok)' : 'var(--alerta)'};font-size:13px"> ${dif > 0 ? '+' : ''}${dif.toFixed(1)} kg</small>` : ''}</b></div>
+          <b style="font-size:19px">${ultimo ? soKg(ultimo) : '—'}
+            ${dif != null ? `<small style="color:${dif < 0 ? 'var(--ok)' : 'var(--alerta)'};font-size:13px"> ${dif > 0 ? '+' : ''}${dif.toFixed(1)} kg</small>` : ''}</b>
+          ${ultimo ? `<small style="color:var(--txt-2)">${soLb(ultimo)}${
+            dif != null ? ` · ${dif > 0 ? '+' : ''}${(dif * LB_POR_KG).toFixed(1)} lb` : ''}</small>` : ''}</div>
       </div>
 
       ${blocoEnergia(p, ultimaFicha, ultimo ?? p.peso_inicial_kg)}
+      ${blocoEvolucao(p, pesos)}
       <div class="card" style="margin-bottom:12px">
         <div class="grid g2" style="gap:8px">
           ${[['Código', p.cod], ['Apelido', p.apelido], ['País', p.pais], ['Telefone', p.telefone],
@@ -1696,6 +1700,92 @@ async function abrirPaciente(id, aba) {
     const alvo = $(`#abasPac button[data-a="${aba}"]`);
     if (alvo) alvo.click();
   }
+}
+
+/* ---------- campo que cresce sozinho ----------
+   Na ficha de consulta ele vai escrevendo a refeição e o texto passava da
+   altura da caixa: sobrava arrastar o risquinho do canto a cada bloco, no meio
+   da call. Agora a caixa acompanha o que está sendo escrito. */
+function crescerSozinho(el) {
+  if (!el || el.dataset.cresce) return;
+  el.dataset.cresce = '1';
+  el.style.overflowY = 'hidden';
+  const ajustar = () => {
+    el.style.height = 'auto';
+    el.style.height = Math.max(el.scrollHeight, 62) + 'px';
+  };
+  el.addEventListener('input', ajustar);
+  ajustar();
+}
+
+function crescerTodos(raiz) {
+  $$('textarea.cresce', raiz || document).forEach(crescerSozinho);
+}
+
+/* ---------- evolução do peso, pesagem por pesagem ----------
+   O KPI só dizia o peso de agora e a diferença total. Para conversar com o
+   paciente ele precisa da linha do tempo: cada pesagem com a data e quanto
+   mexeu desde a anterior. O peso inicial do cadastro abre a lista, porque é
+   dali que a pessoa partiu mesmo sem consulta registrada. */
+function blocoEvolucao(p, pesos) {
+  const linhas = [];
+  if (Number(p.peso_inicial_kg) > 0) {
+    linhas.push({ data: p.inicio_em, kg: Number(p.peso_inicial_kg), rot: 'início' });
+  }
+  (pesos || []).forEach((c) => linhas.push({ data: c.data, kg: Number(c.peso_kg) }));
+  if (linhas.length < 2) return '';
+
+  const primeiro = linhas[0].kg;
+  return `<div class="card" style="margin-bottom:12px">
+    <label>Evolução do peso</label>
+    <table class="evo"><thead><tr>
+      <th>Data</th><th>Peso</th><th>Desde a anterior</th><th>Desde o início</th>
+    </tr></thead><tbody>
+      ${linhas.map((l, i) => {
+        const ant = i ? linhas[i - 1].kg : null;
+        const dAnt = ant == null ? null : Math.round((l.kg - ant) * 10) / 10;
+        const dIni = i ? Math.round((l.kg - primeiro) * 10) / 10 : null;
+        const cor = (v) => (v === 0 ? '' : v < 0 ? 'baixou' : 'subiu');
+        const sinal = (v) => `${v > 0 ? '+' : ''}${v.toLocaleString('pt-BR',
+          { maximumFractionDigits: 1 })}`;
+        return `<tr>
+          <td>${l.data ? dataBR(l.data) : '—'}${l.rot
+            ? ` <small style="color:var(--txt-2)">${l.rot}</small>` : ''}</td>
+          <td><b>${soKg(l.kg)}</b> <small style="color:var(--txt-2)">${soLb(l.kg)}</small></td>
+          <td class="${dAnt == null ? '' : cor(dAnt)}">${dAnt == null ? '—'
+            : `${sinal(dAnt)} kg <small>${sinal(Math.round(dAnt * LB_POR_KG * 10) / 10)} lb</small>`}</td>
+          <td class="${dIni == null ? '' : cor(dIni)}">${dIni == null ? '—'
+            : `${sinal(dIni)} kg <small>${sinal(Math.round(dIni * LB_POR_KG * 10) / 10)} lb</small>`}</td>
+        </tr>`;
+      }).join('')}
+    </tbody></table></div>`;
+}
+
+/* ---------- a tira de cima das fichas ----------
+   Idade, altura, peso e o horário de onde a pessoa mora. Tudo que ele olha
+   antes de falar: a idade entra no plano do WebDiet, o peso vai nas duas
+   unidades, e o horário evita ligar às 6 da manhã para quem mora nos EUA. */
+function horaNoFuso(fuso) {
+  if (!fuso) return null;
+  try {
+    return new Date().toLocaleTimeString('pt-BR', {
+      timeZone: fuso, hour: '2-digit', minute: '2-digit' });
+  } catch { return null; }   // fuso escrito errado no cadastro não derruba a ficha
+}
+
+function tiraDoPaciente(p, pesoAtual) {
+  const idade = idadePor(p.nascimento);
+  const hora = horaNoFuso(p.fuso);
+  const kg = pesoAtual ?? p.peso_inicial_kg;
+  const itens = [
+    idade ? `<b>${idade} anos</b>` : '<span class="tira-falta">sem nascimento</span>',
+    p.altura_cm ? `<b>${p.altura_cm} cm</b> <small>${emPesInch(p.altura_cm)}</small>`
+      : '<span class="tira-falta">sem altura</span>',
+    kg ? `<b>${soKg(kg)}</b> <small>${soLb(kg)}</small>`
+      : '<span class="tira-falta">sem peso</span>',
+    hora ? `<small>${esc(p.cidade || p.fuso)}</small> <b>${hora}</b>` : '',
+  ].filter(Boolean);
+  return `<div class="tira-pac">${itens.join('<i>·</i>')}</div>`;
 }
 
 /* ---------- a resposta da anamnese, pronta para montar o WebDiet ----------
@@ -2093,7 +2183,7 @@ function linhaRefeicao(r, i) {
         <input class="refHora" type="time" value="${esc(r.hora || '')}" title="Horário">
         <button type="button" class="btn mini ghost refTirar" title="Remover">×</button>
       </div>
-      <textarea class="refTexto">${esc(r.texto || '')}</textarea>
+      <textarea class="refTexto cresce">${esc(r.texto || '')}</textarea>
     </div>`;
 }
 
@@ -2112,6 +2202,7 @@ function pintarRefeicoes() {
     };
   });
   listaOrdenavel(lista, lerRefeicoes);
+  crescerTodos(lista);
 }
 
 function lerRefeicoes() {
@@ -2196,9 +2287,16 @@ async function abrirConsulta(pacienteId, consultaId) {
      estava da última vez e onde está hoje. Editando uma ficha antiga, a
      "última" é a de antes dela, não a mais recente de todas. */
   const comPeso = d.consultas.filter((x) => x.peso_kg && x.id !== consultaId);
-  const inicial = comPeso[comPeso.length - 1];          // vêm da mais nova para a mais velha
-  const anterior = comPeso.find((x) => x.data <= dataFicha) || comPeso[0];
-  const mesmaDoInicio = !!inicial && !!anterior && inicial.id === anterior.id;
+  /* Na primeira consulta não existe pesagem anterior, mas o peso inicial pode
+     estar no cadastro — foi a própria pessoa que informou no formulário. Sem
+     isto a caixa ficava vazia justamente na consulta que mais importa. */
+  const doCadastro = Number(p.peso_inicial_kg) > 0
+    ? { peso_kg: Number(p.peso_inicial_kg), data: p.inicio_em || null, doCadastro: true }
+    : null;
+  const inicial = comPeso[comPeso.length - 1] || doCadastro;   // da mais nova para a mais velha
+  const anterior = comPeso.find((x) => x.data <= dataFicha) || comPeso[0] || doCadastro;
+  const mesmaDoInicio = !!inicial && !!anterior
+    && (inicial === anterior || (inicial.id && inicial.id === anterior.id));
   const objetivoAtual = c.objetivo || p.objetivo || '';
   const listaObj = [...new Set([...OBJETIVOS, ...String(objetivoAtual).split(',').map((s) => s.trim())])]
     .filter(Boolean);
@@ -2222,6 +2320,7 @@ async function abrirConsulta(pacienteId, consultaId) {
           <div style="font-size:17px;font-weight:650">${esc(p.nome)}
             ${p.apelido ? `<span class="apelido">“${esc(p.apelido)}”</span>` : ''}</div>
           <div style="margin-top:4px">${p.cod ? `<span class="cod">COD ${esc(p.cod)}</span>` : ''}</div>
+          ${tiraDoPaciente(p, c.peso_kg ?? null)}
           ${faixaAlertas(d.alertas, null)}
         </div>
         <div><label>Data</label><input id="cData" type="date" value="${esc(dataFicha)}"></div>
@@ -2231,12 +2330,18 @@ async function abrirConsulta(pacienteId, consultaId) {
         <div class="pes-ref">
           <span>Peso inicial</span>
           <b>${inicial ? fmtPeso(inicial.peso_kg) : '—'}</b>
-          <small>${inicial ? dataBR(inicial.data) : 'esta é a primeira pesagem'}</small>
+          <small>${!inicial ? 'esta é a primeira pesagem'
+            : inicial.doCadastro
+              ? (inicial.data ? dataBR(inicial.data) + ' · do cadastro' : 'do cadastro')
+              : dataBR(inicial.data)}</small>
         </div>
         <div class="pes-ref">
           <span>${mesmaDoInicio ? 'Também a última' : 'Última consulta'}</span>
           <b>${anterior ? fmtPeso(anterior.peso_kg) : '—'}</b>
-          <small>${anterior ? dataBR(anterior.data) : 'sem consulta anterior'}</small>
+          <small>${!anterior ? 'sem consulta anterior'
+            : anterior.doCadastro
+              ? (anterior.data ? dataBR(anterior.data) + ' · do cadastro' : 'do cadastro')
+              : dataBR(anterior.data)}</small>
         </div>
         <div class="pes-hoje">
           <span>Peso de hoje</span>
@@ -2293,7 +2398,7 @@ async function abrirConsulta(pacienteId, consultaId) {
         Arraste pelo ⋮⋮ para mudar a ordem do dia.</p>
 
       <div style="padding-top:14px"><label>Observações</label>
-        <textarea id="cObs" style="min-height:80px">${esc(c.observacoes || '')}</textarea></div>
+        <textarea id="cObs" class="cresce" style="min-height:80px">${esc(c.observacoes || '')}</textarea></div>
     </div>`;
 
   modal(consultaId ? 'Ficha de consulta' : 'Nova ficha de consulta', corpo, `
@@ -2306,6 +2411,7 @@ async function abrirConsulta(pacienteId, consultaId) {
     <button class="btn ouro" id="salvarCons">Salvar ficha</button>`, { fundoNaoFecha: true });
 
   pintarRefeicoes();
+  crescerSozinho($('#cObs'));
 
   const kg = $('#cKg'), lbs = $('#cLbs');
   let ULTIMO = { tmb: null, get: null };
@@ -2392,6 +2498,7 @@ async function abrirConsulta(pacienteId, consultaId) {
 
   $('#salvarCons').onclick = async () => {
     lerRefeicoes();
+    if (!(await confirmarAlertas(d.alertas, REF_ATUAIS))) return;
     const body = {
       paciente_id: pacienteId, data: $('#cData').value || hojeISO(),
       peso_kg: kg.value, peso_lbs: lbs.value,
@@ -2413,6 +2520,54 @@ async function abrirConsulta(pacienteId, consultaId) {
       if (TELA === 'pacientes') carregarPacientes(true); else if (TELA === 'home') telaHome();
     } catch (e) { toast(e.message); }
   };
+}
+
+/* ---------- a conferida da alergia antes de salvar o plano ----------
+   O plano sai daqui para o WebDiet e vai para a mão do paciente. Mandar um
+   alimento que ele não come é o erro mais caro desta tela, e é fácil: a
+   alergia está escrita no topo e ainda assim passa. Então o sistema procura
+   cada alerta dentro do que foi montado, mostra o que achou, e só libera o
+   salvar depois do visto. Não é para julgar — às vezes o alimento aparece
+   porque está escrito "sem lactose" —, é para ele olhar antes de mandar. */
+const PALAVRA_BOBA = /^(com|sem|para|pela|pelo|que|uma|uns|dos|das|nao|não|mais|menos|leve|forte|muito|pouco|grau|tipo|evitar|alergia|intoler[aâ]ncia|restri[cç][aã]o|alimentar|derivados?)$/i;
+
+function acheiNoPlano(alerta, texto) {
+  const palavras = semAcento(alerta).split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 4 && !PALAVRA_BOBA.test(w));
+  return palavras.filter((w) => texto.includes(w));
+}
+
+function confirmarAlertas(alertas, refeicoes) {
+  const l = (alertas || []).filter((a) => a && a.texto);
+  if (!l.length) return Promise.resolve(true);
+
+  const texto = semAcento((refeicoes || []).map((r) => `${r.nome} ${r.texto || ''}`).join(' '));
+  const achados = l.map((a) => ({ texto: a.texto, hits: acheiNoPlano(a.texto, texto) }));
+  const algum = achados.some((a) => a.hits.length);
+
+  return new Promise((resolve) => {
+    modal(algum ? 'Confira antes de salvar' : 'Conferida de alergia', `
+      ${algum ? `<p class="dica" style="color:var(--erro)">
+        O plano tem palavra que aparece no alerta deste paciente. Pode ser
+        coincidência — confira antes de mandar para o WebDiet.</p>`
+        : '<p class="dica">Este paciente tem alerta alimentar. Dá uma olhada antes de salvar.</p>'}
+      <ul style="margin:4px 0 12px;padding-left:18px;font-size:13.5px;line-height:1.8">
+        ${achados.map((a) => `<li>${esc(a.texto)}${a.hits.length
+          ? ` <b style="color:var(--erro)">— achei "${esc(a.hits.join('", "'))}" no plano</b>`
+          : ' <small style="color:var(--ok)">— não achei no plano</small>'}</li>`).join('')}
+      </ul>
+      <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;font-weight:600">
+        <input type="checkbox" id="caOk" style="width:auto;margin-top:3px">
+        <span>Conferi: o plano não tem esses alimentos</span></label>`, `
+      <button class="btn ghost" id="caVoltar">Voltar e corrigir</button>
+      <button class="btn ouro" id="caSalvar" disabled>Salvar ficha</button>`,
+    { empilhar: true, fundoNaoFecha: true });
+
+    const chk = $('#caOk'), bt = $('#caSalvar');
+    chk.onchange = () => { bt.disabled = !chk.checked; };
+    $('#caVoltar').onclick = () => { fecharModal(true); resolve(false); };
+    bt.onclick = () => { fecharModal(true); resolve(true); };
+  });
 }
 
 // Abre por cima da ficha, com o peso que ele acabou de digitar. Fechando,
@@ -2958,9 +3113,15 @@ function saldoDetalhe(s) {
   return `${pct}% ${s.tipo === 'deficit' ? 'abaixo' : 'acima'} do gasto energético.`;
 }
 
-// "92,4 kg" — sem casa decimal quando é redondo, que é como ele escreve
-const fmtPeso = (v) => (v == null || v === '' ? '—'
+/* "92,4 kg · 203,7 lb" — sem casa decimal quando é redondo, que é como ele
+   escreve. As duas unidades sempre juntas: metade dos pacientes mora nos EUA
+   e o plano do WebDiet vai em libra, então converter na mão era passo fixo. */
+const LB_POR_KG = 2.20462;
+const soKg = (v) => (v == null || v === '' ? '—'
   : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' kg');
+const soLb = (v) => (v == null || v === '' ? '—'
+  : (Number(v) * LB_POR_KG).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' lb');
+const fmtPeso = (v) => (v == null || v === '' ? '—' : `${soKg(v)} · ${soLb(v)}`);
 
 const kcal = (v) => Math.round(v * 100) / 100;
 const fmtKcal = (v) => v == null ? '—'

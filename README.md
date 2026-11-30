@@ -715,6 +715,52 @@ e mesmo paciente é a mesma resposta, e o resultado diz quantas foram puladas.
 Anamnese importada entra já liberada, então não aparece no cartão de
 "Formulário novo" — aquele cartão é para quem respondeu agora.
 
+## Peso sempre nas duas unidades, idade sempre à vista
+
+Toda vez que o sistema escreve um peso, escreve **kg e lb**: peso inicial,
+evolução, diferença entre pesagens, as três caixas da ficha de consulta. Metade
+dos pacientes mora nos EUA e o plano do WebDiet vai em libra — converter na
+mão era passo fixo.
+
+No topo da ficha do paciente e da ficha de consulta tem uma **tira** com o que
+ele olha antes de falar: **idade**, altura em cm e em pés/polegadas, peso nas
+duas unidades e **a hora de onde a pessoa mora**. O que falta no cadastro
+aparece em vermelho ali mesmo ("sem nascimento"), em vez de sumir.
+
+## Evolução do peso, pesagem por pesagem
+
+Na visão geral, uma tabela com **cada pesagem, a data, quanto mexeu desde a
+anterior e quanto mexeu desde o início** — em kg e lb, verde quando baixou e
+âmbar quando subiu. A lista começa pelo **peso inicial do cadastro**, que é de
+onde a pessoa partiu de verdade. Com menos de duas pesagens a tabela não
+aparece: não há o que comparar.
+
+## O peso inicial do cadastro vale na consulta
+
+A caixa "Peso inicial" da ficha de consulta olhava só as consultas anteriores.
+Na primeira consulta ela ficava vazia justamente quando mais importa — e o
+peso inicial estava no cadastro, informado pela própria pessoa no formulário.
+Agora ela **cai no cadastro** quando não há pesagem anterior, e diz
+"do cadastro" para ele saber de onde veio.
+
+## O campo desce sozinho
+
+As caixas de texto da ficha de consulta **crescem conforme ele escreve**. Antes
+sobrava arrastar o risquinho do canto a cada bloco, no meio da call.
+
+## Conferida de alergia antes de salvar o plano
+
+O plano sai desta tela para o WebDiet e vai para a mão do paciente: mandar um
+alimento que ele não come é o erro mais caro daqui. Ao salvar a ficha de um
+paciente **com alerta alimentar**, o sistema procura cada alerta dentro do que
+foi montado e mostra o resultado — *achei "lactose" no plano* ou *não achei* —
+e só libera o salvar depois do visto.
+
+A busca ignora acento e palavra genérica ("sem", "não", "derivados"), e pode
+acusar coincidência: o alimento às vezes aparece porque está escrito "sem
+lactose". O ponto não é julgar, é ele olhar antes de mandar. **Voltar e
+corrigir** devolve a ficha do jeito que estava, sem salvar.
+
 ## Alergia aparece uma vez só
 
 A mesma alergia costumava sair em duplicado: a importação copiou a resposta do
