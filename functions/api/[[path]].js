@@ -751,7 +751,8 @@ export async function onRequest(context) {
   // upload de arquivo chega como multipart: o corpo é lido na própria rota
   const ehUpload = (request.headers.get('content-type') || '').includes('multipart/form-data');
   let body = {};
-  if (!ehUpload && ['POST', 'PUT', 'PATCH'].includes(metodo)) {
+  // DELETE entra na lista porque apagar paciente exige o nome digitado no corpo
+  if (!ehUpload && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(metodo)) {
     try { body = await request.json(); } catch { body = {}; }
   }
 
@@ -1139,9 +1140,40 @@ export async function onRequest(context) {
            SUM(CASE WHEN etapa='perdido' AND substr(fechado_em,1,7)=? THEN 1 ELSE 0 END) perdeu
          FROM negociacoes WHERE tipo='novo'`).bind(mesIni, h, mesAtual, mesAtual).first();
 
+      /* Aniversariantes dos próximos 7 dias. Compara só dia e mês, porque o
+         ano do nascimento não tem nada a ver com isso, e cuida da virada de
+         ano: 28/12 enxerga até 03/01. A mensagem sai por clique, no WhatsApp,
+         nunca sozinha — parabéns automático se reconhece de longe. */
+      const aniver = await talvez(() => env.DB.prepare(
+        `SELECT id, nome, apelido, cod, telefone, pais, nascimento,
+                substr(nascimento,6,5) AS diames
+           FROM pacientes
+          WHERE COALESCE(nascimento,'') <> ''
+            AND status <> 'encerrado'
+          ORDER BY diames`).all(), null);
+      const aniversarios = [];
+      if (aniver) {
+        const base = new Date(h + 'T12:00:00Z');
+        const proximos = [];
+        for (let i = 0; i < 7; i++) {
+          const dd = new Date(base.getTime() + i * 86400000);
+          proximos.push({ dm: dd.toISOString().slice(5, 10), data: dd.toISOString().slice(0, 10), em: i });
+        }
+        const porDm = new Map(proximos.map((x) => [x.dm, x]));
+        for (const r of (aniver.results || [])) {
+          const achou = porDm.get(r.diames);
+          if (!achou) continue;
+          const ano = Number(String(r.nascimento).slice(0, 4));
+          const faz = ano > 1900 ? Number(achou.data.slice(0, 4)) - ano : null;
+          aniversarios.push({ ...r, quando: achou.data, em: achou.em, faz });
+        }
+        aniversarios.sort((a, b) => a.em - b.em);
+      }
+
       return json({
         hoje: h,
         cobrancas: listaCob,
+        aniversarios,
         agenda: agenda.results || [],
         calls: (calls.results || []).map((r) => ({
           ...r, dias: diffDias((r.call_em || '').slice(0, 10), h) })),
@@ -1580,12 +1612,16 @@ export async function onRequest(context) {
           colunas: [['pacientes', 'cods_antigos'], ['pacientes', 'nomes_antigos'],
             ['pacientes', 'peso_inicial_kg'], ['pacientes', 'inicio_em'],
             ['contratos', 'desconto'], ['anamneses', 'liberada']] },
+        { migracao: 'migrate-12.sql',
+          o_que: 'desconto do app no pagamento',
+          tabelas: [],
+          colunas: [['pagamentos', 'desconto']] },
       ];
       const existe = await env.DB.prepare(
         "SELECT name FROM sqlite_master WHERE type='table'").all();
       const tabelas = new Set((existe.results || []).map((x) => x.name));
       const colunasDe = {};
-      for (const t of ['pacientes', 'consultas', 'anamneses', 'planos', 'form_campos', 'contratos']) {
+      for (const t of ['pacientes', 'consultas', 'anamneses', 'planos', 'form_campos', 'contratos', 'pagamentos']) {
         if (!tabelas.has(t)) { colunasDe[t] = new Set(); continue; }
         const c = await env.DB.prepare(`PRAGMA table_info(${t})`).all();
         colunasDe[t] = new Set((c.results || []).map((x) => x.name));
@@ -1803,7 +1839,23 @@ export async function onRequest(context) {
       const lugar = url.searchParams.get('lugar') || '';
       const pais = url.searchParams.get('pais') || '';
       const fuso = await fusoDoLugar(env, lugar, pais);
-      return json({ fuso, achou: !!fuso });
+      /* Manchester é na Inglaterra e em New Hampshire, Córdoba é na Argentina
+         e na Espanha. Antes o sistema pegava a primeira que achava e o paciente
+         recebia mensagem no fuso errado, calado. Agora devolve todas e quem
+         escolhe é o Luca. */
+      const k = chaveLugar(lugar);
+      let opcoes = [];
+      if (k) {
+        const r = await talvez(() => env.DB.prepare(
+          `SELECT chave, fuso FROM fusos_lugar WHERE chave=? ORDER BY fuso LIMIT 12`)
+          .bind(k).all(), null);
+        const vistos = new Set();
+        opcoes = ((r && r.results) || []).filter((x) => {
+          if (vistos.has(x.fuso)) return false;
+          vistos.add(x.fuso); return true;
+        });
+      }
+      return json({ fuso, achou: !!fuso, opcoes, ambiguo: opcoes.length > 1 });
     }
 
     // ---------- tarefas: a listinha que acompanha o Luca em todas as telas ----------
@@ -2009,6 +2061,8 @@ export async function onRequest(context) {
       const objetivo = url.searchParams.get('objetivo') || '';
       const pais = url.searchParams.get('pais') || '';
       const plano = url.searchParams.get('plano') || '';
+      // clicar na hora do paciente lista quem mais está naquele fuso
+      const fusoFiltro = url.searchParams.get('fuso') || '';
       const limite = Math.min(2000, Number(url.searchParams.get('limite') || 1000));
 
       // Uma passada por tabela em vez de subconsulta por linha: com algumas
@@ -2048,10 +2102,13 @@ export async function onRequest(context) {
         const args = [];
         let s = sql.replace('COLUNAS_NOVAS', colunas);
         if (q) {
+          /* Só COD, nome e apelido. Antes entravam e-mail e telefone, e aí
+             buscar "51" trazia meia base pelo DDD. O COD casa pelo começo e
+             não no meio: procurar 27 não pode devolver 127 e 272 junto. */
           const like = `%${q}%`;
-          s += ' AND (pa.nome LIKE ? OR pa.apelido LIKE ? OR pa.cod LIKE ?'
-            + ' OR pa.email LIKE ? OR pa.telefone LIKE ?';
-          args.push(like, like, like, like, like);
+          const comeca = `${q}%`;
+          s += ' AND (pa.nome LIKE ? OR pa.apelido LIKE ? OR pa.cod LIKE ?';
+          args.push(like, like, comeca);
           /* Quem foi unido continua achável pelo número e pelo nome velhos: é
              assim que o Luca conhece a paciente, não pelo que sobrou da união. */
           if (buscaAntiga) {
@@ -2063,6 +2120,7 @@ export async function onRequest(context) {
         if (status) { s += ' AND pa.status=?'; args.push(status); }
         if (objetivo) { s += ' AND pa.objetivo LIKE ?'; args.push(`%${objetivo}%`); }
         if (pais) { s += ' AND pa.pais=?'; args.push(pais); }
+        if (fusoFiltro) { s += ' AND pa.fuso=?'; args.push(fusoFiltro); }
         if (plano) { s += ' AND c.codigo_plano=?'; args.push(plano); }
         s += ' ORDER BY pa.nome COLLATE NOCASE ASC LIMIT ?'; args.push(limite);
         return { s, args };
@@ -2105,6 +2163,30 @@ export async function onRequest(context) {
         .bind(b.peso_inicial_kg ? num(b.peso_inicial_kg) : null, b.inicio_em || null,
           res.meta.last_row_id).run(), null);
       return json({ ok: true, id: res.meta.last_row_id, fuso });
+    }
+
+    /* Apagar um paciente de verdade, com tudo dele. Serve para o duplicado que
+       o Unificar não resolve — cadastro de teste, erro de digitação, pessoa que
+       nunca existiu. Quando é a mesma pessoa em dois cadastros, unir é melhor:
+       o histórico vem junto e a busca continua achando pelo nome velho.
+
+       Exige o nome digitado, porque não tem desfazer. */
+    if (rota.startsWith('/pacientes/') && seg.length === 2 && metodo === 'DELETE') {
+      const id = seg[1];
+      const p = await env.DB.prepare('SELECT * FROM pacientes WHERE id=?').bind(id).first();
+      if (!p) return bad('Paciente não encontrado.', 404);
+      const dito = String((body && body.confirmar) || '').trim().toLowerCase();
+      if (!dito || dito !== String(p.nome || '').trim().toLowerCase()) {
+        return bad('Para apagar, escreva o nome do paciente exatamente como está na ficha.');
+      }
+      const apagados = {};
+      for (const tb of TABELAS_DO_PACIENTE) {
+        const r = await talvez(() => env.DB.prepare(
+          `DELETE FROM ${tb} WHERE paciente_id=?`).bind(id).run(), null);
+        if (r && r.meta) apagados[tb] = r.meta.changes || 0;
+      }
+      await env.DB.prepare('DELETE FROM pacientes WHERE id=?').bind(id).run();
+      return json({ ok: true, nome: p.nome, apagados });
     }
 
     if (rota.startsWith('/pacientes/') && seg.length === 2 && metodo === 'GET') {
@@ -2484,6 +2566,93 @@ export async function onRequest(context) {
       return json({ moeda, dia, taxa, ao_vivo: false });
     }
 
+    /* Recalcula a parcela a partir dos pagamentos que sobraram nela, em vez de
+       somar e subtrair em cima do que já estava gravado. Editar e apagar
+       pagamento mexe no meio da conta, e corrigir por diferença acumula erro
+       de centavo até a parcela mentir sobre estar quitada.
+
+       O desconto conta para quitar mas não entra como recebido: faturamento é
+       o que entrou, e a diferença é desconto do app, não dinheiro. */
+    async function refazerParcela(parcelaId) {
+      if (!parcelaId) return;
+      const p = await env.DB.prepare('SELECT * FROM parcelas WHERE id=?').bind(parcelaId).first();
+      if (!p) return;
+      const r = await env.DB.prepare(
+        'SELECT valor, desconto FROM pagamentos WHERE parcela_id=?').bind(parcelaId).all();
+      let pago = 0, abatido = 0;
+      for (const x of (r.results || [])) {
+        pago += Number(x.valor || 0);
+        abatido += Number(x.desconto || 0);
+      }
+      pago = Math.round(pago * 100) / 100;
+      const cobre = pago + Math.round(abatido * 100) / 100;
+      const status = pago <= 0 && cobre <= 0 ? 'aberta'
+        : cobre + 0.009 >= Number(p.valor) ? 'paga' : 'parcial';
+      await env.DB.prepare('UPDATE parcelas SET pago=?,status=? WHERE id=?')
+        .bind(pago, status, parcelaId).run();
+    }
+
+    if (rota.startsWith('/pagamentos/') && metodo === 'PUT') {
+      const id = seg[1];
+      const pg = await env.DB.prepare('SELECT * FROM pagamentos WHERE id=?').bind(id).first();
+      if (!pg) return bad('Pagamento não encontrado.', 404);
+      const b = body;
+      const data = b.data || pg.data;
+      const moeda = b.moeda || pg.moeda || 'BRL';
+      const valor = b.valor != null && b.valor !== '' ? num(b.valor) : Number(pg.valor);
+      const cotacao = b.cotacao != null && b.cotacao !== ''
+        ? num(b.cotacao)
+        : (moeda === (pg.moeda || 'BRL') ? Number(pg.cotacao || 1)
+          : await cotacaoDoDia(env, moeda, data));
+      if (moeda !== 'BRL' && !(cotacao > 0)) {
+        return bad(`Não consegui a cotação de ${moeda} em ${data}. Informe a cotação usada.`);
+      }
+      const desconto = b.desconto != null && b.desconto !== '' ? num(b.desconto) : null;
+      const valorBrl = Math.round(valor * (moeda === 'BRL' ? 1 : cotacao) * 100) / 100;
+
+      await talvez(() => env.DB.prepare(
+        `UPDATE pagamentos SET data=?,valor=?,moeda=?,cotacao=?,valor_brl=?,forma=?,obs=?,desconto=?
+          WHERE id=?`)
+        .bind(data, valor, moeda, cotacao || 1, valorBrl,
+          b.forma != null ? b.forma : pg.forma, b.obs != null ? b.obs : pg.obs,
+          desconto, id).run(), null)
+        || await env.DB.prepare(
+          `UPDATE pagamentos SET data=?,valor=?,moeda=?,cotacao=?,valor_brl=?,forma=?,obs=?
+            WHERE id=?`)
+          .bind(data, valor, moeda, cotacao || 1, valorBrl,
+            b.forma != null ? b.forma : pg.forma, b.obs != null ? b.obs : pg.obs, id).run();
+
+      await refazerParcela(pg.parcela_id);
+      return json({ ok: true, cotacao: cotacao || 1, valor_brl: valorBrl });
+    }
+
+    /* Zerar o financeiro para o Luca lançar tudo na mão. Apaga só dinheiro —
+       contratos, parcelas e pagamentos. Paciente, consulta, anamnese, plano e
+       agenda ficam: o histórico clínico não tem nada a ver com o acerto de
+       caixa, e refazer aquilo seria perda de verdade.
+
+       Pede a palavra digitada no corpo porque não tem desfazer: o backup é
+       baixado antes, pela tela de Configurações. */
+    if (rota === '/financeiro/zerar' && metodo === 'POST') {
+      if (String(body && body.confirmar).trim().toUpperCase() !== 'ZERAR') {
+        return bad('Para zerar, mande a palavra ZERAR no campo de confirmação.');
+      }
+      const conta = async (t) => {
+        const r = await talvez(() => env.DB.prepare(`SELECT COUNT(*) n FROM ${t}`).first(), null);
+        return r ? Number(r.n || 0) : 0;
+      };
+      const antes = {
+        contratos: await conta('contratos'),
+        parcelas: await conta('parcelas'),
+        pagamentos: await conta('pagamentos'),
+      };
+      // ordem de filho para pai: pagamento aponta parcela, parcela aponta contrato
+      await env.DB.prepare('DELETE FROM pagamentos').run();
+      await env.DB.prepare('DELETE FROM parcelas').run();
+      await env.DB.prepare('DELETE FROM contratos').run();
+      return json({ ok: true, apagados: antes });
+    }
+
     if (rota === '/pagamentos' && metodo === 'POST') {
       const b = body;
       if (!b.paciente_id || !b.valor) return bad('Informe paciente e valor.');
@@ -2499,36 +2668,29 @@ export async function onRequest(context) {
       const valor = num(b.valor);
       const valorBrl = Math.round(valor * (moeda === 'BRL' ? 1 : cotacao) * 100) / 100;
 
-      await env.DB.prepare(
-        `INSERT INTO pagamentos (parcela_id,paciente_id,data,valor,moeda,cotacao,valor_brl,forma,obs)
-         VALUES (?,?,?,?,?,?,?,?,?)`
-      ).bind(b.parcela_id || null, b.paciente_id, data, valor, moeda, cotacao || 1,
-        valorBrl, b.forma || null, b.obs || null).run();
+      // desconto do app: abate a parcela sem entrar como dinheiro recebido
+      const desconto = b.desconto != null && b.desconto !== '' ? num(b.desconto) : null;
 
-      if (b.parcela_id) {
-        const p = await env.DB.prepare('SELECT * FROM parcelas WHERE id=?').bind(b.parcela_id).first();
-        if (p) {
-          const pago = Math.round((Number(p.pago) + valor) * 100) / 100;
-          const status = pago + 0.009 >= Number(p.valor) ? 'paga' : 'parcial';
-          await env.DB.prepare('UPDATE parcelas SET pago=?,status=? WHERE id=?')
-            .bind(pago, status, p.id).run();
-        }
-      }
+      await talvez(() => env.DB.prepare(
+        `INSERT INTO pagamentos (parcela_id,paciente_id,data,valor,moeda,cotacao,valor_brl,forma,obs,desconto)
+         VALUES (?,?,?,?,?,?,?,?,?,?)`
+      ).bind(b.parcela_id || null, b.paciente_id, data, valor, moeda, cotacao || 1,
+        valorBrl, b.forma || null, b.obs || null, desconto).run(), null)
+        || await env.DB.prepare(
+          `INSERT INTO pagamentos (parcela_id,paciente_id,data,valor,moeda,cotacao,valor_brl,forma,obs)
+           VALUES (?,?,?,?,?,?,?,?,?)`
+        ).bind(b.parcela_id || null, b.paciente_id, data, valor, moeda, cotacao || 1,
+          valorBrl, b.forma || null, b.obs || null).run();
+
+      await refazerParcela(b.parcela_id);
       return json({ ok: true, cotacao: cotacao || 1, valor_brl: valorBrl });
     }
 
     if (rota.startsWith('/pagamentos/') && metodo === 'DELETE') {
       const id = seg[1];
       const pg = await env.DB.prepare('SELECT * FROM pagamentos WHERE id=?').bind(id).first();
-      if (pg && pg.parcela_id) {
-        const p = await env.DB.prepare('SELECT * FROM parcelas WHERE id=?').bind(pg.parcela_id).first();
-        if (p) {
-          const pago = Math.max(0, Math.round((Number(p.pago) - Number(pg.valor)) * 100) / 100);
-          const status = pago <= 0 ? 'aberta' : (pago + 0.009 >= Number(p.valor) ? 'paga' : 'parcial');
-          await env.DB.prepare('UPDATE parcelas SET pago=?,status=? WHERE id=?').bind(pago, status, p.id).run();
-        }
-      }
       await env.DB.prepare('DELETE FROM pagamentos WHERE id=?').bind(id).run();
+      if (pg) await refazerParcela(pg.parcela_id);
       return json({ ok: true });
     }
 
@@ -2602,7 +2764,7 @@ export async function onRequest(context) {
         nota = `${dataBR_(de)} a ${dataBR_(ate)}`;
         r = await env.DB.prepare(
           `SELECT pa.id paciente_id, pa.nome, pa.apelido, pa.cod,
-                  pg.valor, pg.moeda, pg.data quando, pg.forma detalhe
+                  pg.id pagamento_id, pg.valor, pg.moeda, pg.data quando, pg.forma detalhe
              FROM pagamentos pg JOIN pacientes pa ON pa.id=pg.paciente_id
             WHERE pg.data BETWEEN ? AND ?
             ORDER BY pg.data DESC, pg.id DESC LIMIT 300`).bind(de, ate).all();

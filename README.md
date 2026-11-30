@@ -541,6 +541,7 @@ No console do D1, na ordem:
    do app no contrato, liberação do formulário novo, e o rastro de quem
    foi unido a quem (`cods_antigos`, `nomes_antigos`, `uniao_log`).
    Nove comandos, um por linha
+12. `migrate-12.sql` — desconto do app no pagamento. Um comando
 
 Se estiver em dúvida sobre quais já rodaram, o próprio sistema diz: ao
 entrar no painel aparece uma faixa amarela no topo nomeando as migrações
@@ -714,6 +715,97 @@ Importar o mesmo arquivo duas vezes não duplica nada: mesma origem, mesma data
 e mesmo paciente é a mesma resposta, e o resultado diz quantas foram puladas.
 Anamnese importada entra já liberada, então não aparece no cartão de
 "Formulário novo" — aquele cartão é para quem respondeu agora.
+
+## Financeiro: lançar, corrigir e apagar
+
+Ao receber, além do valor e da data há **desconto do app**: ele abate a parcela
+para ela fechar, mas **não entra como recebido** — faturamento é o que caiu na
+conta, o resto é desconto. Ao lado, o sistema diz na hora se a parcela
+**fecha** ou quanto ainda falta.
+
+Na aba Financeiro da ficha, cada pagamento lançado aparece com **Editar**:
+abre em modo de correção com a data, o valor, a forma e a cotação gravadas —
+porque ele lança no dia e descobre o erro depois. Dentro da correção há
+**Excluir**. No modal de entradas do período, cada linha tem **Editar** e
+**Excluir** também.
+
+A parcela é **recalculada a partir dos pagamentos que sobraram**, nunca por
+diferença em cima do que estava gravado: editar e apagar mexem no meio da
+conta, e corrigir por diferença acumula centavo até a parcela mentir sobre
+estar quitada.
+
+## Zerar o financeiro
+
+Configurações → **Zerar o financeiro**. Apaga **contratos, parcelas e
+pagamentos** de todos os pacientes, para lançar tudo na mão a partir do zero.
+**Não apaga** paciente, consulta, anamnese, plano nem agenda — histórico
+clínico não tem nada a ver com acerto de caixa.
+
+Pede a palavra **ZERAR** digitada, e o servidor confere de novo. Não tem
+desfazer: **baixe o backup antes**, no botão logo acima.
+
+## Agenda: cores, tipos e a trava do treino
+
+As cores agora são **fundo forte com letra clara** — antes era fundo suave com
+letra colorida e, batendo o olho no dia, as situações se pareciam. Realizado
+ficou cinza para não disputar com o verde de "pendente montar o treino".
+
+Os **tipos de compromisso** saem de Configurações → Listas e textos, um por
+linha no formato `chave:Rótulo`. Já vem **Google Meu Negócio (GMN)**, que é a
+outra empresa do Luca, e ele cria os que quiser. Tipo gravado que saiu da lista
+continua aparecendo na ficha daquele compromisso, em vez de o navegador trocar
+calado pelo primeiro da lista.
+
+Marcar um compromisso como **realizado** passa por uma pergunta: *já montou o
+treino?* Respondendo que não, a situação vira **pendente montar o treino** e o
+compromisso continua aparecendo. Entregar o plano é dieta e treino, e o treino
+era o pedaço que ficava para trás — com a agenda verde, não sobrava aviso.
+
+## Aniversários da semana
+
+Na tela inicial, no mesmo formato de "Renovações em aberto": quem faz
+aniversário nos próximos 7 dias, com quantos anos vai fazer e em quantos dias.
+O botão de WhatsApp **abre a mensagem para conferir antes de mandar** — nada
+sai sozinho, porque parabéns automático se reconhece de longe.
+
+O texto padrão fica em Configurações → Listas e textos → **Mensagem de
+aniversário**, com `{nome}` para o primeiro nome (ou o apelido, quando tem).
+
+## Funil: as datas sempre editáveis
+
+A data da call e a data para retomar **ficam sempre à vista**. Antes cada uma
+só aparecia na etapa dela, e corrigir a data de um lead que já havia mudado de
+etapa era impossível: o campo existia e estava escondido. O que a etapa define
+é qual delas o sistema **exige**, não qual ele pode editar — e a dica embaixo
+diz qual é.
+
+## Busca só pelo que ele usa
+
+A busca de paciente procura em **COD, nome e apelido**, mais o nome e o COD
+antigos de quem foi unido. E-mail e telefone saíram: buscar "51" trazia meia
+base pelo DDD. O **COD casa pelo começo**, não no meio — procurar 27 não
+devolve mais 127 junto.
+
+## Cidade repetida e quem está em cada fuso
+
+Manchester é na Inglaterra e em New Hampshire; Córdoba é na Argentina e na
+Espanha. Antes o sistema pegava a primeira que achava e o paciente recebia
+mensagem no fuso errado, calado. Agora, quando a cidade existe em mais de um
+fuso, o cadastro **mostra as opções com a hora de cada uma** e ele escolhe.
+
+Na tira do topo da ficha, **a hora é clicável**: abre quem mais está naquele
+fuso, com a cidade e a situação de cada um. Serve para agrupar as calls do dia.
+
+## Excluir paciente
+
+Na ficha, **Excluir paciente**. Apaga o paciente e tudo dele — consulta,
+anamnese, contrato, parcela, pagamento, anexo — e a tela lista o que vai embora
+antes. Pede o **nome digitado exatamente como está na ficha**, e o servidor
+confere de novo; não tem desfazer.
+
+A mesma tela oferece **Unificar em vez disso**, porque para a mesma pessoa em
+dois cadastros unir é melhor: junta o histórico e a busca continua achando pelo
+nome e pelo COD antigos.
 
 ## Peso sempre nas duas unidades, idade sempre à vista
 

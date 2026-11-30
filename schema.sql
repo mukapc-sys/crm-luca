@@ -122,6 +122,7 @@ CREATE TABLE IF NOT EXISTS pagamentos (
   valor_brl   REAL NOT NULL DEFAULT 0,
   forma       TEXT,
   obs         TEXT,
+  desconto    REAL,
   created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_pag_data ON pagamentos(data);
