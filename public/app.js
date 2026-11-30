@@ -315,7 +315,7 @@ async function telaHome() {
         <button class="btn ghost" onclick="abrirCompromisso()">+ Compromisso</button>
         <button class="btn ghost" onclick="novoLead()">+ Lead</button>
         <button class="btn ghost" onclick="abrirPaciente()">+ Paciente</button>
-        <button class="btn ouro" onclick="preCadastro()">Vendeu! Pré-cadastro</button>
+        <button class="btn ouro" onclick="linkFormulario()">Link do formulário</button>
       </div>
     </div>
 
@@ -423,133 +423,91 @@ async function pintarFormulariosNovos() {
             <small>${esc(a.email || '')}${a.origem ? ' · formulário ' + esc(a.origem) : ''}</small></div>
           ${a.paciente_id ? `<button class="btn mini ghost"
             onclick="abrirPaciente(${a.paciente_id},'anamnese')">Ver respostas</button>` : ''}
-          <button class="btn mini ouro" onclick="liberarAnamnese(${a.id})">Liberar</button>
+          <button class="btn mini ghost" onclick="liberarAnamnese(${a.id})">Liberar</button>
+          ${a.paciente_id ? `<button class="btn mini ouro"
+            onclick="montarPlano(${a.id},${a.paciente_id})"
+            title="Libera e abre a ficha de consulta para montar o plano">Montar plano</button>` : ''}
         </div>`).join('')}
     </div>`;
 }
 
-async function liberarAnamnese(id) {
+async function liberarAnamnese(id, calado) {
   try { await api('/anamneses/' + id + '/liberar', { method: 'POST', body: {} }); }
-  catch (e) { return toast(e.message); }
-  toast('Formulário liberado');
+  catch (e) { toast(e.message); return false; }
+  if (!calado) { toast('Formulário liberado'); pintarFormulariosNovos(); }
+  return true;
+}
+
+/* Liberar e depois ir procurar o paciente para montar o plano eram dois
+   caminhos para a mesma intenção. Quem responde o formulário é quem está
+   esperando plano, então este botão faz os dois de uma vez. */
+async function montarPlano(anamneseId, pacienteId) {
+  if (!(await liberarAnamnese(anamneseId, true))) return;
   pintarFormulariosNovos();
+  abrirConsulta(pacienteId);
 }
 
-/* ---------- pré-cadastro de venda ----------
-   Preenchido na call, com o plano e a forma de pagamento que ele acabou de
-   vender. Sai daqui com contrato criado e com o link da anamnese preso a esse
-   paciente — o cliente completa o resto e não vê plano nenhum para escolher. */
 
-async function preCadastro(pacienteId, vindoDe) {
-  if (!PLANOS.length) PLANOS = (await api('/planos')).planos;
-  let p = {};
-  if (pacienteId) p = (await api('/pacientes/' + pacienteId)).paciente || {};
-  else if (vindoDe && vindoDe.nome) p = { nome: vindoDe.nome };   // veio da agenda
-  // a observação do compromisso é a da venda; a do paciente é outra coisa
-  const obsVenda = (vindoDe && vindoDe.obs_venda) || '';
+/* ---------- link único do formulário ----------
+   Antes a entrada era o pré-cadastro: o Luca registrava a venda na call com um
+   rótulo provisório ("Keke - Amiga Gessy") e mandava um link só daquele
+   paciente. O rótulo acabava virando o nome na ficha e ninguém sabia quem era
+   a pessoa de verdade, além de render cadastro duplicado.
 
-  modal('Pré-cadastro da venda', `
-    <p class="dica">Preencha o essencial agora, durante a call. O resto o
-      paciente completa no formulário que sai daqui.</p>
-
-    <div class="grid g2">
-      <div><label>Nome completo</label><input id="pcNome" value="${esc(p.nome || '')}"
-        placeholder="se não souber agora, deixe em branco"></div>
-      <div><label>Como você chama</label><input id="pcApelido" value="${esc(p.apelido || '')}"
-        placeholder="apelido que você usa na agenda"></div>
-      <div><label>WhatsApp</label><input id="pcTel" value="${esc(p.telefone || '')}"
-        placeholder="+55 51 99999-9999"></div>
-      <div><label>E-mail</label><input id="pcEmail" type="email" value="${esc(p.email || '')}"></div>
-      <div><label>Instagram</label><input id="pcInsta" value="${esc(p.instagram || '')}"
-        placeholder="@perfil"></div>
-      <div><label>País</label><select id="pcPais">
-        ${PAISES_BASE.map((x) => `<option${(p.pais || 'Brasil') === x ? ' selected' : ''}>${esc(x)}</option>`).join('')}
-      </select></div>
-      <div style="grid-column:1/-1"><label>Cidade</label>
-        <input id="pcCidade" value="${esc(p.cidade || '')}" placeholder="Porto Alegre · Austin, TX">
-        <input type="hidden" id="pcFusoVal" value="${esc(p.fuso || '')}">
-        <small id="pcFuso" style="display:block;font-size:12px;color:var(--txt-2);margin-top:4px"></small></div>
+   Agora é um link só, fixo, para qualquer pessoa: ela preenche, o cadastro
+   nasce com o nome que ela mesma escreveu, e a venda é registrada na ficha
+   depois (botão de contrato), onde dá para conferir com quem se está falando. */
+async function linkFormulario() {
+  if (!CACHE.settings) {
+    try { CACHE.settings = (await api('/settings')).settings; } catch { CACHE.settings = {}; }
+  }
+  // respeita o domínio próprio configurado (form.lucaternes.com.br)
+  const dom = String((CACHE.settings || {}).form_dominio || '').trim().replace(/\/+$/, '');
+  const url = dom
+    ? (/^https?:\/\//.test(dom) ? dom : 'https://' + dom)
+    : location.origin + '/form/';
+  modal('Link do formulário', `
+    <p class="dica">Este link é fixo e serve para qualquer pessoa. Quem preencher
+      entra como cadastro novo, com o nome que ela mesma escrever, e aparece em
+      <b>Formulário novo</b> na tela inicial esperando o seu ok.</p>
+    <label>Link</label>
+    <input id="lfLink" readonly onclick="this.select()" value="${esc(url)}"
+      style="font-family:ui-monospace,monospace;font-size:12.5px">
+    <label style="margin-top:12px">Mensagem de envio</label>
+    <textarea id="lfMsg" style="min-height:92px"></textarea>
+    <small style="display:block;color:var(--txt-2);margin-top:4px">
+      Dá para editar aqui antes de mandar. Para mudar o texto padrão:
+      Configurações → Listas e textos.</small>
+    <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
+      <button class="btn ghost mini" id="lfCopiarLink">Copiar o link</button>
+      <button class="btn ghost mini" id="lfCopiarMsg">Copiar a mensagem</button>
+      <a class="btn ghost mini" href="${esc(url)}" target="_blank" rel="noopener"
+        style="text-decoration:none">Abrir o formulário</a>
     </div>
-
-    <h3 style="margin:18px 0 8px;font-size:14px">O que foi vendido</h3>
-    <div class="grid g2">
-      <div><label>Plano *</label><select id="pcPlano">
-        <option value="">— escolher —</option>
-        ${PLANOS.map((x) => `<option value="${x.id}" data-brl="${x.preco_brl}" data-usd="${x.preco_usd}">${esc(x.codigo)} · ${esc(x.nome)}</option>`).join('')}
-      </select></div>
-      <div><label>Forma de pagamento</label><select id="pcForma">
-        <option value="">— escolher —</option>
-        ${FORMAS.map((x) => `<option value="${x}">${x[0].toUpperCase() + x.slice(1)}</option>`).join('')}
-      </select></div>
-      <div><label>Moeda</label><select id="pcMoeda">
-        ${['BRL', 'USD', 'EUR', 'GBP'].map((x) => `<option>${x}</option>`).join('')}</select></div>
-      <div><label>Valor fechado</label><input id="pcValor" type="number" step="0.01">
-        <small id="pcAvisoValor" style="display:block;font-size:12px;color:var(--alerta);margin-top:4px"></small></div>
-      <div><label>Parcelas</label><input id="pcParc" type="number" min="1" step="1" value="1"></div>
-      <div><label>Começa em</label><input id="pcIni" type="date" value="${hojeISO()}"></div>
-      <div style="grid-column:1/-1"><label>Observação da venda</label>
-        <input id="pcObs" value="${esc(obsVenda)}"
-          placeholder="desconto combinado, promessa de bônus, o que ficou acertado"></div>
+    <div style="margin-top:14px">
+      <label>Mandar no WhatsApp para</label>
+      <input id="lfTel" placeholder="+55 51 99999-9999">
+      <button class="btn zap mini" id="lfZap" style="margin-top:8px">Mandar no WhatsApp</button>
     </div>`, `
-    <button class="btn ghost" onclick="fecharModal()">Cancelar</button>
-    <button class="btn ouro" id="pcSalvar">Salvar e gerar o formulário</button>`);
+    <button class="btn ghost" onclick="fecharModal()">Fechar</button>`);
 
-  ligarCidadeFuso('pcCidade', 'pcPais', 'pcFusoVal', 'pcFuso');
-  const liberar = travarSeMexer(AVISO_SAIR('o pré-cadastro'));
-
-  // a moeda segue a forma de pagamento, e o valor segue o plano: é o que ele
-  // faria à mão toda vez, e errar aqui vira cobrança errada depois
-  const MOEDA_DA_FORMA = { pix: 'BRL', asaas: 'BRL', infinity: 'BRL', cartão: 'BRL',
-    zelle: 'USD', paypal: 'USD' };
-  const preencherValor = () => {
-    const o = $('#pcPlano').selectedOptions[0];
-    const aviso = $('#pcAvisoValor');
-    if (!o || !o.value) { aviso.textContent = ''; return; }
-    const m = $('#pcMoeda').value;
-    const v = m === 'USD' ? o.dataset.usd : o.dataset.brl;
-    if (v && Number(v) > 0) {
-      $('#pcValor').value = Number(v).toFixed(2);
-      aviso.textContent = '';
-    } else {
-      // o plano não tem preço nessa moeda: melhor dizer do que deixar em branco
-      aviso.textContent = `Esse plano não tem preço em ${m} cadastrado — digite o valor.`;
-    }
+  const base = (CACHE.settings && CACHE.settings.form_frase_envio) || FRASE_ENVIO_PADRAO;
+  $('#lfMsg').value = base.replace('{link}', url);
+  $('#lfCopiarLink').onclick = () => {
+    navigator.clipboard.writeText(url); toast('Link copiado');
   };
-  $('#pcForma').onchange = () => {
-    const m = MOEDA_DA_FORMA[$('#pcForma').value.toLowerCase()];
-    if (m) { $('#pcMoeda').value = m; preencherValor(); }
+  $('#lfCopiarMsg').onclick = () => {
+    navigator.clipboard.writeText($('#lfMsg').value); toast('Mensagem copiada');
   };
-  $('#pcPlano').onchange = preencherValor;
-  $('#pcMoeda').onchange = preencherValor;
-
-  $('#pcSalvar').onclick = async () => {
-    const nome = $('#pcNome').value.trim();
-    // só o plano é obrigatório: na call ele nem sempre tem o nome completo, e
-    // o nome chega depois pelo próprio formulário que sai daqui
-    if (!$('#pcPlano').value) return toast('Escolha o plano que foi vendido.');
-    // valor zerado não gera cobrança nenhuma: ou é cortesia, ou é descuido
-    if (!(Number($('#pcValor').value) > 0)
-        && !confirm('Sem valor, nenhuma cobrança é criada. É cortesia ou parceria?')) {
-      return $('#pcValor').focus();
-    }
-    const body = {
-      paciente_id: pacienteId || null, nome, apelido: $('#pcApelido').value.trim(),
-      telefone: $('#pcTel').value.trim(), email: $('#pcEmail').value.trim(),
-      instagram: $('#pcInsta').value.trim(), pais: $('#pcPais').value,
-      cidade: $('#pcCidade').value.trim(),
-      plano_id: Number($('#pcPlano').value), forma: $('#pcForma').value,
-      moeda: $('#pcMoeda').value, valor_cobrado: $('#pcValor').value,
-      qtd_parcelas: $('#pcParc').value || 1, data_inicial: $('#pcIni').value || hojeISO(),
-      obs: $('#pcObs').value.trim() || null,
-    };
-    let r;
-    try { r = await api('/pre-cadastro', { method: 'POST', body }); }
-    catch (e) { return toast(e.message); }
-    liberar();
-    CACHE.pacientes = null;
-    mostrarLinkPreCadastro(r, r.nome || nome, body.telefone);
+  $('#lfZap').onclick = () => {
+    const t = $('#lfTel').value.trim();
+    if (!t) return toast('Escreva o número.');
+    zap(t, $('#lfMsg').value);
   };
 }
+
+const FRASE_ENVIO_PADRAO = 'Oi! Que bom ter você comigo. Preenche essa ficha '
+  + 'pra mim que é por ela que eu monto o seu plano: {link}';
 
 /* Ele fechou, pagou e não preencheu. Isto reaproveita o link que já existe
    e abre o WhatsApp com a cobrança pronta. */
@@ -1436,26 +1394,60 @@ function faixaAlertas(alertas, pacienteId) {
     return pacienteId ? `<button class="alerta-add" onclick="editarAlertas(${pacienteId})"
       title="Anotar alergia, intolerância ou alimento que ele não come">+ alerta alimentar</button>` : '';
   }
+  /* Cada alergia é clicável e abre já no texto dela, e o "+" inclui sem passar
+     pela tela cheia: é na hora da consulta que o Luca descobre a alergia, e
+     parar para navegar faz ele deixar para depois — e depois não volta. */
   return `<div class="alertas">
-    ${l.map((a) => `<span class="alerta" title="${esc(a.pergunta || 'anotado por você')}">
+    ${l.map((a, i) => `<span class="alerta${pacienteId ? ' editavel' : ''}"
+      title="${esc(a.pergunta || 'anotado por você')}${pacienteId ? ' — clique para editar' : ''}"
+      ${pacienteId ? `onclick="editarAlertas(${pacienteId},${i})"` : ''}>
       <i aria-hidden="true">!</i>${esc(a.texto)}</span>`).join('')}
-    ${pacienteId ? `<button class="alerta-add" onclick="editarAlertas(${pacienteId})"
-      title="Anotar mais um">editar</button>` : ''}
+    ${pacienteId ? `<button class="alerta-add" onclick="editarAlertas(${pacienteId},'novo')"
+      title="Incluir outra alergia">+ incluir</button>` : ''}
   </div>`;
 }
 
-/* Os do formulário vêm da anamnese e não se editam aqui — isso apagaria o que
-   o paciente respondeu. Este campo é o que o Luca ouve na consulta. */
-async function editarAlertas(pacienteId) {
-  let p;
-  try { p = (await api('/pacientes/' + pacienteId)).paciente; } catch (e) { return toast(e.message); }
+/* `foco` é qual alergia ele clicou: o índice na faixa, ou 'novo' para incluir.
+   A resposta do formulário nunca é alterada aqui — clicar numa dela copia o
+   texto para este campo, que passa a ser a versão do Luca. */
+async function editarAlertas(pacienteId, foco) {
+  let p, lista = [];
+  try {
+    const d = await api('/pacientes/' + pacienteId);
+    p = d.paciente; lista = (d.alertas || []).filter((a) => a && a.texto);
+  } catch (e) { return toast(e.message); }
+
+  const linhas = String(p.alertas || '').split('\n').map((x) => x.trim()).filter(Boolean);
+  let marcar = null;
+  if (foco === 'novo') {
+    linhas.push('');
+    marcar = linhas.length - 1;
+  } else if (Number.isInteger(Number(foco)) && lista[Number(foco)]) {
+    const a = lista[Number(foco)];
+    const igual = (x) => x.toLowerCase().trim() === String(a.texto).toLowerCase().trim();
+    const onde = linhas.findIndex(igual);
+    if (onde >= 0) marcar = onde;
+    else { linhas.push(String(a.texto)); marcar = linhas.length - 1; }
+  }
+  const texto = linhas.join('\n');
+
   modal('Alertas alimentares', `
     <p class="dica">Um por linha. Aparecem em vermelho no topo da ficha e da
       consulta, junto com o que o paciente respondeu no formulário.</p>
     <textarea id="alTexto" style="min-height:110px"
-      placeholder="alergia a frutos do mar&#10;não come lactose&#10;detesta beterraba">${esc(p.alertas || '')}</textarea>`, `
+      placeholder="alergia a frutos do mar&#10;não come lactose&#10;detesta beterraba">${esc(texto)}</textarea>`, `
     <button class="btn ghost" onclick="fecharModal()">Cancelar</button>
     <button class="btn ouro" id="alSalvar">Salvar</button>`, { empilhar: true });
+
+  // abre com o cursor na linha que ele clicou, não no fim de tudo
+  const cx = $('#alTexto');
+  cx.focus();
+  if (marcar === null) cx.setSelectionRange(texto.length, texto.length);
+  else {
+    const antes = linhas.slice(0, marcar).join('\n');
+    const ini = marcar === 0 ? 0 : antes.length + 1;
+    cx.setSelectionRange(ini, ini + linhas[marcar].length);
+  }
   const liberar = travarSeMexer(AVISO_SAIR('os alertas'));
   $('#alSalvar').onclick = async () => {
     try {
@@ -2827,20 +2819,16 @@ async function abrirCompromisso(id, dia) {
   ajustarFicha(c.paciente_id);
   const liberarComp = travarSeMexer(AVISO_SAIR('o compromisso'));
 
-  /* Fechou na call que está agendada aqui: abre o pré-cadastro já com o que
-     este compromisso sabe, em vez de ele digitar tudo de novo. */
+  /* Fechou na call. Com paciente na agenda, vai direto para o contrato dele.
+     Sem paciente, não existe ficha ainda — e agora a ficha nasce do formulário
+     que a própria pessoa preenche, então o que ele manda é o link. */
   $('#compVendeu').onclick = () => {
     const pid = $('#mPac').value;
-    const vindo = {
-      // sem paciente escolhido, o título costuma ser o nome de quem ele atendeu
-      nome: pid ? '' : String($('#mTit').value || '')
-        .replace(/^\s*(call|consulta|reuni[ãa]o|atendimento)\s*[-–:]?\s*/i, '').trim(),
-      obs_venda: $('#mObs').value.trim(),
-    };
     // a trava segue valendo: se ele mexeu no compromisso e não salvou, é
     // perguntado antes de sair — perder isso calado seria pior
     if (!fecharModal()) return;
-    preCadastro(pid ? Number(pid) : null, vindo);
+    if (pid) abrirContrato(Number(pid));
+    else linkFormulario();
   };
 
   $('#salvarComp').onclick = async () => {
@@ -4073,6 +4061,14 @@ async function telaConfig() {
             <div style="margin-top:10px"><label>Mensagem depois de enviar</label>
               <textarea id="fmObrigado${sf}">${esc(settings['form_agradecimento' + sf] || '')}</textarea></div>
           </div>`).join('')}
+        <div style="margin-top:14px">
+          <label>Mensagem ao mandar o formulário</label>
+          <textarea id="fmFrase" style="min-height:80px"
+            placeholder="${esc(FRASE_ENVIO_PADRAO)}">${esc(settings.form_frase_envio || '')}</textarea>
+          <small style="display:block;color:var(--txt-2);margin-top:4px">
+            Use <b>{link}</b> onde o link deve entrar. É o texto que aparece
+            pronto em "Link do formulário", e ainda dá para editar na hora.</small>
+        </div>
         <button class="btn ouro" style="margin-top:12px" id="salvarForm">Salvar textos</button>
       </div>
 
@@ -4132,13 +4128,15 @@ async function telaConfig() {
     toast('Link copiado: ' + linkDoForm());
   };
   $('#salvarForm').onclick = async () => {
-    const body = { form_dominio: ($('#fmDominio').value || '').trim() };
+    const body = { form_dominio: ($('#fmDominio').value || '').trim(),
+      form_frase_envio: $('#fmFrase').value.trim() };
     ['', '_en', '_es'].forEach((sf) => {
       body['form_titulo' + sf] = $('#fmTitulo' + sf).value;
       body['form_intro' + sf] = $('#fmIntro' + sf).value;
       body['form_agradecimento' + sf] = $('#fmObrigado' + sf).value;
     });
     await api('/settings', { method: 'PUT', body });
+    CACHE.settings = null;   // a frase nova tem que aparecer no próximo envio
     toast('Formulário salvo');
   };
 
@@ -5694,12 +5692,23 @@ function pintarPerguntas() {
           campos.filter((c) => c.bloco_chave === b.chave).map(linhaCampo).join('')
           || '<p class="vazio">Nenhuma pergunta neste bloco.</p>'}</div>
         <button class="btn ghost mini" onclick="novaPergunta('${esc(b.chave)}')">+ Pergunta neste bloco</button>
-      </div>`).join('')}`, `
+      </div>`).join('')}
+
+    <!-- Fica colado no rodapé enquanto a lista rola: a ideia de pergunta nova
+         vem lendo as outras, e ter que rolar até o fim faz a ideia passar. -->
+    <div class="pg-rodape">
+      <select id="pgBlocoNovo" style="flex:1;min-width:0">
+        ${blocos.map((b) => `<option value="${esc(b.chave)}">${
+          esc(b[`titulo_${i}`] || b.chave)}</option>`).join('')}
+      </select>
+      <button class="btn ouro mini" id="pgIncluir">+ Incluir pergunta</button>
+    </div>`, `
     <button class="btn ghost" onclick="fecharModal()">Fechar</button>
     <a class="btn ghost" href="/form" target="_blank" rel="noopener" style="text-decoration:none">Ver o formulário</a>
     <button class="btn ouro" id="pgSalvar">Salvar perguntas</button>`);
 
   $('#pgSalvar').onclick = salvarPerguntas;
+  $('#pgIncluir').onclick = () => novaPergunta($('#pgBlocoNovo').value);
   /* Arrastar pela pega, como nas refeições e nas tarefas. A seta antiga subia
      uma posição por clique e repintava a lista inteira — para mover uma
      pergunta cinco lugares ele clicava cinco vezes e se perdia. */

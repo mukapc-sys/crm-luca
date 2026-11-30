@@ -217,6 +217,13 @@ aside > nav{flex:none}
 .alerta-add{background:none;border:1px dashed var(--linha);color:var(--txt-2);font-size:12px;
   padding:4px 9px;border-radius:8px;cursor:pointer}
 .alerta-add:hover{border-color:var(--erro);color:var(--erro)}
+/* Incluir pergunta sem rolar até o fim da lista. */
+.pg-rodape{position:sticky;bottom:-18px;z-index:4;display:flex;gap:8px;align-items:center;
+  background:#fff;border-top:1px solid var(--linha);padding:12px 0 6px;margin-top:4px}
+.pg-rodape::before{content:'';position:absolute;left:-18px;right:-18px;top:0;bottom:0;
+  background:#fff;border-top:1px solid var(--linha);z-index:-1}
+.alerta.editavel{cursor:pointer}
+.alerta.editavel:hover{background:#F9DAD4}
 .caderno .alertas{margin:8px 0 0}
 @media print{.alerta{background:#fff;border:1.5px solid #8E2217}}
 

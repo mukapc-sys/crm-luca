@@ -122,7 +122,19 @@ async function alertasDoPaciente(env, pid) {
     if (!rotulos.includes(q) && !PADRAO_ALERTA.test(q)) continue;
     fora.push({ texto: txt.slice(0, 220), de: 'formulario', pergunta: String(pergunta) });
   }
-  return fora;
+
+  /* A mesma alergia costuma estar nos dois lugares: a importação copiou a
+     resposta do formulário para o campo da ficha. Aí a tela mostrava duas
+     vezes. Fica a primeira — a do Luca, que é a que ele consegue editar. */
+  const vistos = new Set();
+  return fora.filter((a) => {
+    const chave = String(a.texto).toLowerCase()
+      .normalize('NFD').replace(/[̀-ͯ]/g, '')   // acento não cria duplicata
+      .replace(/[^a-z0-9]+/g, ' ').trim();
+    if (!chave || vistos.has(chave)) return false;
+    vistos.add(chave);
+    return true;
+  });
 }
 
 /* ---------- de onde vem a cotação ----------
@@ -778,8 +790,10 @@ export async function onRequest(context) {
     // PÚBLICO — formulário de anamnese (sem login, é o paciente)
     // ==========================================================
     if (rota === '/publico/config' && metodo === 'GET') {
+      /* Preço não sai daqui. O paciente escolhe o plano pelo nome; o valor é
+         combinado na call, e lista pública de preço só cria comparação. */
       const r = await env.DB.prepare(
-        `SELECT codigo, nome, dias, preco_brl, preco_usd FROM planos
+        `SELECT codigo, nome, dias FROM planos
           WHERE ativo=1 ORDER BY posicao, codigo`).all();
       const st = await env.DB.prepare(
         "SELECT key,value FROM settings WHERE key LIKE 'form_%'").all();
@@ -856,6 +870,16 @@ export async function onRequest(context) {
             `UPDATE pacientes SET nome=?, apelido=COALESCE(NULLIF(?,''),apelido) WHERE id=?`)
             .bind(nome, viraApelido || '', pid).run();
         }
+        /* Peso inicial e começo do processo: é o ponto zero da evolução e
+           vinha ficando de fora quando o cadastro nascia do formulário. Só
+           preenche o que está vazio — o que o Luca digitou vale mais. */
+        await talvez(() => env.DB.prepare(
+          `UPDATE pacientes SET
+              peso_inicial_kg=COALESCE(peso_inicial_kg,?),
+              inicio_em=COALESCE(NULLIF(inicio_em,''),?)
+            WHERE id=?`)
+          .bind(b.peso_kg && num(b.peso_kg) > 0 ? num(b.peso_kg) : null, hoje(), pid).run(), null);
+
         await env.DB.prepare(
           `UPDATE pacientes SET email=COALESCE(NULLIF(?,''),email),
                telefone=COALESCE(NULLIF(?,''),telefone), pais=COALESCE(NULLIF(?,''),pais),
@@ -870,14 +894,25 @@ export async function onRequest(context) {
         const maior = await env.DB.prepare(
           "SELECT MAX(CAST(cod AS INTEGER)) m FROM pacientes WHERE cod GLOB '[0-9]*'").first();
         cod = String((Number(maior && maior.m) || 0) + 1);
-        const r = await env.DB.prepare(
+        const kgIni = b.peso_kg && num(b.peso_kg) > 0 ? num(b.peso_kg) : null;
+        /* O cadastro nasce completo aqui: é o paciente que preenche, então
+           peso inicial e data de início já entram com ele. Banco sem essas
+           colunas cai no insert antigo e nada trava. */
+        const r = await talvez(() => env.DB.prepare(
+          `INSERT INTO pacientes (cod,nome,pais,cidade,fuso,email,telefone,instagram,nascimento,objetivo,
+               altura_cm,sexo,profissao,status,indicacao,peso_inicial_kg,inicio_em)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'lead', ?,?,?)`
+        ).bind(cod, nome, pais, cidade || null, fuso, email, telefone, b.instagram || null,
+          b.nascimento || null, b.objetivo || null, b.altura_cm ? num(b.altura_cm) : null,
+          sexo, b.profissao || null, b.indicacao || null, kgIni, hoje()).run(), null);
+        const rr = r || await env.DB.prepare(
           `INSERT INTO pacientes (cod,nome,pais,cidade,fuso,email,telefone,instagram,nascimento,objetivo,
                altura_cm,sexo,profissao,status,indicacao)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'lead', ?)`
         ).bind(cod, nome, pais, cidade || null, fuso, email, telefone, b.instagram || null,
           b.nascimento || null, b.objetivo || null, b.altura_cm ? num(b.altura_cm) : null,
           sexo, b.profissao || null, b.indicacao || null).run();
-        pid = r.meta.last_row_id;
+        pid = rr.meta.last_row_id;
       }
       // token é de uso único: respondeu, queima
       if (tok) await env.DB.prepare(
@@ -2932,116 +2967,11 @@ export async function onRequest(context) {
       return json({ ok: true, gravadas, casadas, completados, fichas, repetidas });
     }
 
-    /* ---------- pré-cadastro de venda ----------
-       Ele fecha a venda na call e preenche isto na hora: quem é a pessoa, o
-       plano vendido e como vai pagar. Sai daqui com o contrato criado e o link
-       da anamnese já preso a esse paciente — o cliente só completa o resto, e
-       não escolhe plano nenhum, porque quem vendeu foi o Luca. */
-    if (rota === '/pre-cadastro' && metodo === 'POST') {
-      const b = body || {};
-      /* Só o plano é obrigatório. Na call ele costuma ter o plano fechado antes
-         do nome completo, e o nome chega depois pelo próprio formulário —
-         enquanto isso o paciente fica com um rótulo que diz o que falta. */
-      if (!b.plano_id && !b.codigo_plano) return bad('Escolha o plano que foi vendido.');
-      const nome = String(b.nome || b.apelido || '').trim();
+    /* O pré-cadastro de venda saiu daqui. A entrada do paciente agora é o
+       link único do formulário, que ele mesmo preenche: o cadastro nasce com
+       o nome real e sem duplicata. A venda é registrada no contrato, dentro da
+       ficha, depois que se sabe com quem se está falando. */
 
-      const pais = String(b.pais || 'Brasil').trim();
-      const cidade = String(b.cidade || '').trim();
-      const fuso = await talvez(() => fusoDoLugar(env, cidade, pais), null);
-
-      // mesma pessoa de novo (renovação, ou ele já tinha cadastrado como lead)
-      let pac = b.paciente_id
-        ? await env.DB.prepare('SELECT * FROM pacientes WHERE id=?').bind(b.paciente_id).first()
-        : null;
-      if (!pac && b.email) pac = await env.DB.prepare(
-        'SELECT * FROM pacientes WHERE lower(trim(email))=lower(trim(?)) LIMIT 1').bind(b.email).first();
-      // sem nome não dá para reconhecer ninguém pelo nome: vira cadastro novo
-      if (!pac && nome) pac = await env.DB.prepare(
-        'SELECT * FROM pacientes WHERE lower(trim(nome))=lower(trim(?)) LIMIT 1').bind(nome).first();
-
-      let pid, cod;
-      if (pac) {
-        pid = pac.id; cod = pac.cod;
-        // o que ele acabou de ouvir na call vale mais que o cadastro velho —
-        // mas sem nome novo o que já estava lá continua
-        const BASE = `UPDATE pacientes SET nome=COALESCE(NULLIF(?,''),nome),
-              apelido=COALESCE(NULLIF(?,''),apelido),
-              email=COALESCE(NULLIF(?,''),email), telefone=COALESCE(NULLIF(?,''),telefone),
-              instagram=COALESCE(NULLIF(?,''),instagram), pais=COALESCE(NULLIF(?,''),pais),
-              status='ativo', updated_at=datetime('now')`;
-        const comuns = [nome, b.apelido || '', b.email || '', b.telefone || '',
-          b.instagram || '', pais];
-        const feito = await talvez(() => env.DB.prepare(
-          `${BASE}, cidade=COALESCE(NULLIF(?,''),cidade), fuso=COALESCE(NULLIF(?,''),fuso)
-             WHERE id=?`).bind(...comuns, cidade, fuso || '', pid).run(), null);
-        if (!feito) await env.DB.prepare(`${BASE} WHERE id=?`).bind(...comuns, pid).run();
-      } else {
-        const maior = await env.DB.prepare(
-          "SELECT MAX(CAST(cod AS INTEGER)) m FROM pacientes WHERE cod GLOB '[0-9]*'").first();
-        cod = String(b.cod || ((Number(maior && maior.m) || 0) + 1));
-        const COLS = 'cod,nome,apelido,email,telefone,instagram,pais,status,obs';
-        // o rótulo diz o que falta e já traz o COD, para ele achar na lista
-        const vals = [cod, nome || `Sem nome · COD ${cod}`,
-          b.apelido || null, b.email || null, b.telefone || null,
-          b.instagram || null, pais, 'ativo', b.obs || null];
-        const r = await talvez(() => env.DB.prepare(
-          `INSERT INTO pacientes (${COLS},cidade,fuso) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
-          .bind(...vals, cidade || null, fuso).run(), null)
-          || await env.DB.prepare(
-            `INSERT INTO pacientes (${COLS}) VALUES (?,?,?,?,?,?,?,?,?)`).bind(...vals).run();
-        pid = r.meta.last_row_id;
-      }
-
-      // contrato: é a venda que ele acabou de fazer
-      const plano = b.plano_id
-        ? await env.DB.prepare('SELECT * FROM planos WHERE id=?').bind(b.plano_id).first()
-        : (b.codigo_plano
-          ? await env.DB.prepare('SELECT * FROM planos WHERE codigo=?').bind(b.codigo_plano).first()
-          : null);
-      const ini = b.data_inicial || hoje();
-      const fim = b.data_final || (plano ? addDias(ini, plano.dias) : addDias(ini, 30));
-      const moeda = b.moeda || MOEDA_POR_FORMA[(b.forma || '').toLowerCase()] || 'BRL';
-      const valor = b.valor_cobrado != null && b.valor_cobrado !== ''
-        ? num(b.valor_cobrado)
-        : (plano ? (moeda === 'USD' ? plano.preco_usd : plano.preco_brl) : 0);
-      const parcelas = Math.max(1, Number(b.qtd_parcelas || 1));
-
-      const cr = await env.DB.prepare(
-        `INSERT INTO contratos (paciente_id,plano_id,codigo_plano,data_inicial,data_final,
-             valor_cobrado,moeda,forma,qtd_parcelas,status,obs)
-         VALUES (?,?,?,?,?,?,?,?,?,'ativo',?)`
-      ).bind(pid, plano ? plano.id : null, plano ? plano.codigo : (b.codigo_plano || null),
-        ini, fim, valor, moeda, b.forma || null, parcelas,
-        b.obs || 'pré-cadastro da call de venda').run();
-      const contratoId = cr.meta.last_row_id;
-      await gerarParcelas(env, { id: contratoId, paciente_id: pid, data_inicial: ini,
-        valor_cobrado: valor, moeda, qtd_parcelas: parcelas });
-
-      // negociação do funil fecha junto, para a venda não ficar pendurada lá
-      await env.DB.prepare(
-        `UPDATE negociacoes SET etapa='fechou', contrato_id=?, fechado_em=?,
-            updated_at=datetime('now')
-          WHERE paciente_id=? AND tipo='novo' AND etapa NOT IN ('fechou','perdido')`)
-        .bind(contratoId, hoje(), pid).run();
-
-      // o link da anamnese nasce preso a este paciente
-      const token = novoToken();
-      await env.DB.prepare(
-        "UPDATE pacientes SET form_token=?, updated_at=datetime('now') WHERE id=?")
-        .bind(token, pid).run();
-      const link = `${await baseFormulario(env, url)}/?t=${token}`;
-
-      const fim2 = await env.DB.prepare('SELECT nome FROM pacientes WHERE id=?').bind(pid).first();
-      return json({ ok: true, paciente_id: pid, cod, nome: fim2 && fim2.nome,
-        sem_nome: !nome, contrato_id: contratoId, link, moeda, valor });
-    }
-
-    /* ---------- fichas sem dono ----------
-       Resposta de formulário que não achou paciente nenhum fica guardada sem
-       dono em vez de ser pendurada na pessoa errada. Esta tela é onde o Luca
-       vê essas respostas e diz de quem é cada uma. */
-    /* Formulário que acabou de chegar e ainda não passou pelo olho do Luca.
-       Fica em destaque na tela de Início até ele liberar. */
     if (rota === '/anamneses/novas' && metodo === 'GET') {
       const r = await talvez(() => env.DB.prepare(
         `SELECT a.id, a.cod, a.nome, a.email, a.telefone, a.respondido_em, a.origem,

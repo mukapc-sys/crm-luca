@@ -616,11 +616,45 @@ pela bandeira; sem tradução, o paciente vê o português. Nome, e-mail,
 telefone e país sustentam o cadastro e não podem ser apagados — só
 reescritos.
 
-### Mandar para quem já pagou
+### O link único é a porta de entrada
+
+Botão **Link do formulário**, na tela inicial. O link é **fixo e serve para
+qualquer pessoa** — não tem token. Quem preencher entra como cadastro novo,
+**com o nome que ela mesma escreveu**, e aparece em "Formulário novo"
+esperando o ok.
+
+Do que ela preenche, já nascem no cadastro o **peso inicial**, a **data de
+início do processo** e a primeira ficha de consulta com aquele peso. A
+alergia aparece na faixa vermelha direto da resposta — não é copiada para o
+campo da ficha, para não existir em dois lugares.
+
+A lista de planos aparece **só pelo nome, sem preço**: o valor é combinado na
+call, e preço em página pública só rende comparação. O preço nem sai no
+payload de `/publico/config`.
+
+A mensagem de envio fica em **Configurações → Listas e textos → Mensagem ao
+mandar o formulário**, com `{link}` onde o link entra. No modal ainda dá para
+editar o texto antes de mandar.
+
+### O pré-cadastro saiu
+
+Antes a entrada era o **pré-cadastro da venda**: o Luca registrava na call com
+um rótulo provisório ("Keke - Amiga Gessy"), e esse rótulo acabava virando o
+nome na ficha — ele não sabia mais quem era a pessoa, e rendia cadastro
+repetido. Agora a ordem é a inversa: **a pessoa preenche, o cadastro nasce
+dela, e a venda é registrada depois no contrato**, dentro da ficha, quando já
+se sabe com quem se está falando.
+
+Na agenda, o botão **Vendeu!** de um compromisso leva direto ao contrato do
+paciente. Sem paciente ligado ao compromisso, ele abre o link do formulário,
+que é o passo que falta.
+
+### Mandar para quem já tem ficha
 
 Na ficha do paciente, botão **Mandar anamnese**. Gera um link com token
 daquele paciente: a resposta cai na ficha dele, sem criar cadastro novo nem
-abrir negociação no funil. O token vale até ser respondido. O
+abrir negociação no funil. Serve para quem já é paciente e ainda não
+respondeu. O token vale até ser respondido. O
 modelo de WhatsApp `anamnese_link` usa a variável `{link_anamnese}`.
 
 Quem preenche entra como **lead** no funil, etapa "chegou no direct", com
@@ -681,12 +715,26 @@ e mesmo paciente é a mesma resposta, e o resultado diz quantas foram puladas.
 Anamnese importada entra já liberada, então não aparece no cartão de
 "Formulário novo" — aquele cartão é para quem respondeu agora.
 
+## Alergia aparece uma vez só
+
+A mesma alergia costumava sair em duplicado: a importação copiou a resposta do
+formulário para o campo da ficha, e a faixa somava as duas fontes. Agora a
+faixa **descarta o texto repetido** (ignorando acento e pontuação) e mantém a
+versão do Luca, que é a que ele consegue editar.
+
+Na faixa vermelha, **cada alergia é clicável** e abre o campo já com o cursor
+naquela linha; o **+ incluir** acrescenta outra sem sair da ficha. Clicar numa
+alergia que veio do formulário copia o texto para o campo do Luca — a resposta
+do paciente nunca é alterada.
+
 ## Formulário novo espera o ok
 
 Toda anamnese respondida entra como **esperando liberação**, inclusive a de
 link com token. Na tela inicial, acima de tudo, aparece um cartão de borda
-dourada **Formulário novo** com quem respondeu, quando, e dois caminhos:
-**Ver** abre a ficha, **Liberar** solta a anamnese no fluxo normal. Enquanto
+dourada **Formulário novo** com quem respondeu, quando, e três caminhos:
+**Ver respostas** abre a ficha, **Liberar** solta a anamnese no fluxo normal, e
+**Montar plano** libera e abre a ficha de consulta de uma vez — quem respondeu
+o formulário é justamente quem está esperando plano. Enquanto
 não é liberada ela já está na ficha e já pode ser lida — o que o ok muda é
 o destaque: cartão liberado sai da tela inicial.
 
@@ -755,6 +803,14 @@ mexer no preço anunciado.
 Na agenda, cinco situações, cada uma com sua cor: **Marcado** (âmbar),
 **Pendente montar o treino** (verde), **Pendente enviar o plano** (azul),
 **Realizado** (verde) e **Cancelado** (vermelho).
+
+## Incluir pergunta sem rolar até o fim
+
+No pé da tela de perguntas há um quadro **colado no rodapé**: escolhe o bloco
+e clica em **+ Incluir pergunta**. A ideia de pergunta nova vem lendo as
+outras, e ter que rolar até o fim do bloco fazia a ideia passar. O botão
+"+ Pergunta neste bloco" continua no fim de cada bloco, para quando a posição
+importa.
 
 ## Perguntas do formulário: arrastar
 
