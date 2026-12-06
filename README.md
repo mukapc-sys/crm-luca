@@ -744,11 +744,29 @@ clínico não tem nada a ver com acerto de caixa.
 Pede a palavra **ZERAR** digitada, e o servidor confere de novo. Não tem
 desfazer: **baixe o backup antes**, no botão logo acima.
 
-## Agenda: cores, tipos e a trava do treino
+## Agenda: cores, tipos e a conferência do que saiu
 
-As cores agora são **fundo forte com letra clara** — antes era fundo suave com
-letra colorida e, batendo o olho no dia, as situações se pareciam. Realizado
-ficou cinza para não disputar com o verde de "pendente montar o treino".
+Uma cor por situação, fundo forte e letra clara:
+
+| Situação | Cor |
+|---|---|
+| Atendimento agendado | cinza |
+| Realizado, sem pendências | verde |
+| Pendente enviar o plano alimentar | laranja |
+| Pendente enviar o treino | azul |
+| Pendente enviar o plano e o treino | roxo |
+| Cancelado | vermelho |
+
+Antes o fundo era suave com a letra colorida e, batendo o olho no dia, as
+situações se pareciam. E faltava a situação das **duas pendências juntas**: ele
+tinha que escolher uma e a outra sumia.
+
+Marcar um compromisso como **realizado** passa por uma conferência do que de
+fato saiu — plano alimentar e treino, cada um com seu visto. O que ficar
+desmarcado vira a pendência com a cor dela, e o compromisso continua
+aparecendo. A caixa mostra na hora como vai ficar. Entregar é dieta **e**
+treino, e o treino era o pedaço que ficava para trás: com a agenda verde, não
+sobrava aviso.
 
 Os **tipos de compromisso** saem de Configurações → Listas e textos, um por
 linha no formato `chave:Rótulo`. Já vem **Google Meu Negócio (GMN)**, que é a
@@ -756,10 +774,59 @@ outra empresa do Luca, e ele cria os que quiser. Tipo gravado que saiu da lista
 continua aparecendo na ficha daquele compromisso, em vez de o navegador trocar
 calado pelo primeiro da lista.
 
-Marcar um compromisso como **realizado** passa por uma pergunta: *já montou o
-treino?* Respondendo que não, a situação vira **pendente montar o treino** e o
-compromisso continua aparecendo. Entregar o plano é dieta e treino, e o treino
-era o pedaço que ficava para trás — com a agenda verde, não sobrava aviso.
+## Quando salva, ele vê
+
+A ficha de consulta confirma o salvamento com um **aviso verde que toma a
+tela**, com o nome do paciente e a data, em vez do aviso pequeno no rodapé.
+Some sozinho em dois segundos, ou no clique. Já houve ficha que ele achou que
+tinha salvado e não tinha — para o que custa uma call inteira, vale ocupar a
+tela.
+
+## Resposta negativa não é alergia
+
+"Nenhum", "Não tenho", "Sem restrições", "Nenhuma restrição ou alergia" — a
+pessoa dizendo que **não** tem restrição virava alerta vermelho na ficha, como
+se fosse alergia. Comparar com uma lista de textos exatos não resolvia: cada um
+escreve de um jeito.
+
+O teste é outro: tira as palavras de negação e as do próprio enunciado da
+pergunta; se não sobrar nada, não há informação ali. **"Não gosto de ervilha"
+sobra "gosto ervilha" e continua sendo alerta**, que é o certo.
+
+## Busca com número é busca de COD
+
+Procurar só dígitos busca **apenas no COD** (e no COD antigo de quem foi
+unido). Antes "51" trazia o COD 51 junto de "Rosana 51 anos" e "Viviane - 51
+anos", porque o número está no nome. Busca com letras continua pegando nome,
+apelido e COD.
+
+## Plano favorito primeiro
+
+No contrato, os planos marcados como favoritos aparecem **num grupo próprio, no
+topo da lista**; o resto fica embaixo, em "Demais planos". São 39 planos no
+catálogo e ele vende meia dúzia.
+
+## Zelle é o padrão
+
+Ao registrar pagamento, a forma já vem **zelle** — a maior parte do que ele
+recebe é em dólar. Quando a cobrança é em **real**, vem **pix**. Corrigindo um
+pagamento, vale o que estava gravado.
+
+## Início: cada bloco recolhe
+
+Cada bloco da tela inicial tem uma **setinha no título**: clicou, recolhe, e
+**fica recolhido na próxima vez que ele abrir**. Com cobrança, agenda,
+follow-up, renovação e aniversário na mesma página, o que não importa num dia
+empurra o resto para o fim da rolagem.
+
+Os aniversários trazem o **dia da semana** ("3ª feira") além da data.
+
+## A cidade abre quem está no fuso
+
+Na tira do topo da ficha, **a cidade e a hora são um alvo só**: clicou, abre a
+lista de **pacientes ativos** daquele fuso, com cidade e situação. Serve para
+agrupar as calls do dia. Encerrado fica de fora — a lista é para decidir a quem
+falar agora.
 
 ## Aniversários da semana
 
@@ -990,6 +1057,31 @@ Configurações → **Baixar backup**. Gera um arquivo `.json` com as 24 tabelas
 do banco e a data de geração. **Senha e token de sessão não saem no
 backup** — o arquivo é montado no navegador, a partir da resposta
 autenticada da API, e não existe endereço público de backup.
+
+## Lançar o financeiro que já foi recebido
+
+No **Novo contrato** tem **"Já recebi este valor"**. Marcando, o contrato
+nasce com as parcelas pagas e os recebimentos lançados — não precisa abrir o
+contrato, abrir cada parcela e registrar o recebimento uma por uma.
+
+A data do recebimento vem do **início do processo**, não de hoje, e é ela que
+define a cotação: US$ 300 de março entram pelo dólar de março. Mudando o
+início, o recebimento acompanha.
+
+Parcelado, aparecem as duas opções: **tudo na data informada** ou **cada
+parcela no próprio vencimento** — a segunda é a que mantém o faturamento de
+cada mês no mês certo.
+
+Quando não há cotação daquele dia para a moeda do contrato, aquela parcela
+**não** entra paga (entraria 1:1 e sujaria o painel); ela fica aberta para
+lançar à mão. O aviso verde diz quantas entraram.
+
+## Receber parcela antiga
+
+O **Receber** de uma parcela vencida abre a data **no vencimento**, não em
+hoje, e busca a cotação daquele dia. Vencimento no futuro é adiantamento: aí
+abre em hoje. Trocando a data na janela, a cotação é buscada de novo para o
+novo dia.
 
 ## Ainda não entra nesta fase
 

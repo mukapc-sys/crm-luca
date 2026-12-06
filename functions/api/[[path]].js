@@ -91,6 +91,31 @@ const MOEDA_POR_FORMA = { pix: 'BRL', asaas: 'BRL', infinity: 'BRL', zelle: 'USD
    esse texto mudou de redação ao longo do tempo. Por isso casa tanto pelo
    rótulo atual das perguntas marcadas quanto por um padrão de palavras. */
 const PADRAO_ALERTA = /restri|alerg|intoler|evitar|n[ãa]o\s*(come|gosta|pode)|lactose|gl[úu]ten/i;
+/* "Não", "Nenhum", "Não tenho", "Nenhuma restrição ou alergia", "Sem
+   restrições" — tudo isso é a pessoa dizendo que NÃO tem restrição, e virava
+   alerta vermelho na ficha como se fosse alergia. Testar texto exato não
+   resolvia: cada um escreve de um jeito.
+
+   Então o teste é outro: tira as palavras de negação e as do próprio enunciado
+   da pergunta; se não sobrar nada, não há informação nenhuma ali. "Não gosto de
+   ervilha" sobra "gosto ervilha" e continua sendo alerta, que é o certo. */
+const PALAVRAS_VAZIAS = new Set(('nao|nenhum|nenhuma|nenhuns|nenhumas|nada|sem|no|none|na|n|'
+  + 'tem|tenho|ter|possuo|possui|há|ha|sei|saiba|conheco|conheço|existe|'
+  + 'restricao|restricoes|restrita|restrito|alergia|alergias|alergico|alergica|'
+  + 'intolerancia|intolerancias|intolerante|tolerancia|tolerancias|'
+  + 'alimentar|alimentares|alimento|alimentos|'
+  + 'comida|comidas|evitar|evito|nenhumtipo|tipo|algum|alguma|'
+  + 'a|o|as|os|de|do|da|dos|das|e|ou|que|eu|me|um|uma|por|ate|momento|enquanto|'
+  + 'gracas|deus|ainda|nunca|nem|so|apenas').split('|'));
+
+function respostaVazia(txt) {
+  const limpo = String(txt || '').toLowerCase()
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ');
+  const sobra = limpo.split(/\s+/).filter((w) => w && !PALAVRAS_VAZIAS.has(w));
+  return sobra.length === 0;
+}
+
 const NAO_E_RESPOSTA = /^(n[ãa]o|nao|nenhum[ao]?|nada|no|none|n\/?a|-+|\.+|0|sem)$/i;
 
 async function alertasDoPaciente(env, pid) {
@@ -117,7 +142,7 @@ async function alertasDoPaciente(env, pid) {
 
   for (const [pergunta, resposta] of Object.entries(dados)) {
     const txt = String(resposta == null ? '' : resposta).trim();
-    if (!txt || NAO_E_RESPOSTA.test(txt) || txt === 'nan') continue;
+    if (!txt || NAO_E_RESPOSTA.test(txt) || txt === 'nan' || respostaVazia(txt)) continue;
     const q = String(pergunta).trim().toLowerCase();
     if (!rotulos.includes(q) && !PADRAO_ALERTA.test(q)) continue;
     fora.push({ texto: txt.slice(0, 220), de: 'formulario', pergunta: String(pergunta) });
@@ -2104,16 +2129,29 @@ export async function onRequest(context) {
         if (q) {
           /* Só COD, nome e apelido. Antes entravam e-mail e telefone, e aí
              buscar "51" trazia meia base pelo DDD. O COD casa pelo começo e
-             não no meio: procurar 27 não pode devolver 127 e 272 junto. */
+             não no meio: procurar 27 não pode devolver 127 e 272 junto.
+
+             Busca só com números é busca de COD, e nome fica de fora: "51"
+             trazia "Rosana 51 anos" e "Viviane - 51 anos" junto do COD 51. */
           const like = `%${q}%`;
           const comeca = `${q}%`;
-          s += ' AND (pa.nome LIKE ? OR pa.apelido LIKE ? OR pa.cod LIKE ?';
-          args.push(like, like, comeca);
+          const soNumero = /^\d+$/.test(q);
+          if (soNumero) {
+            s += ' AND (pa.cod LIKE ?';
+            args.push(comeca);
+          } else {
+            s += ' AND (pa.nome LIKE ? OR pa.apelido LIKE ? OR pa.cod LIKE ?';
+            args.push(like, like, comeca);
+          }
           /* Quem foi unido continua achável pelo número e pelo nome velhos: é
-             assim que o Luca conhece a paciente, não pelo que sobrou da união. */
+             assim que o Luca conhece a paciente, não pelo que sobrou da união.
+             Com número, só o COD antigo — o nome antigo não tem dígito. */
           if (buscaAntiga) {
-            s += ' OR pa.cods_antigos LIKE ? OR pa.nomes_antigos LIKE ?';
-            args.push(like, like);
+            if (soNumero) { s += ' OR pa.cods_antigos LIKE ?'; args.push(like); }
+            else {
+              s += ' OR pa.cods_antigos LIKE ? OR pa.nomes_antigos LIKE ?';
+              args.push(like, like);
+            }
           }
           s += ')';
         }
@@ -2509,7 +2547,33 @@ export async function onRequest(context) {
       const contrato = await env.DB.prepare('SELECT * FROM contratos WHERE id=?')
         .bind(res.meta.last_row_id).first();
       await gerarParcelas(env, contrato);
-      return json({ ok: true, id: contrato.id });
+
+      /* Lançar histórico: o contrato que já foi pago inteiro entra pago de uma
+         vez, em vez de abrir o contrato, abrir cada parcela e registrar o
+         recebimento uma por uma. `pago_em` diz o dia; sem ele, cada parcela
+         entra paga no próprio vencimento, que é o que mantém o faturamento do
+         mês certo quando o contrato foi parcelado. */
+      let pagas = 0;
+      if (b.ja_pago) {
+        const r = await env.DB.prepare(
+          'SELECT * FROM parcelas WHERE contrato_id=? ORDER BY numero').bind(contrato.id).all();
+        for (const x of (r.results || [])) {
+          const quando = b.pago_em || x.vencimento || ini;
+          const cot = x.moeda === 'BRL' ? 1 : await cotacaoDoDia(env, x.moeda, quando);
+          // sem cotação daquele dia o valor em real sairia 1:1 e sujaria o painel
+          if (x.moeda !== 'BRL' && !(cot > 0)) continue;
+          const brl = Math.round(Number(x.valor) * (x.moeda === 'BRL' ? 1 : cot) * 100) / 100;
+          await env.DB.prepare(
+            `INSERT INTO pagamentos (parcela_id,paciente_id,data,valor,moeda,cotacao,valor_brl,forma,obs)
+             VALUES (?,?,?,?,?,?,?,?,?)`
+          ).bind(x.id, b.paciente_id, quando, x.valor, x.moeda, cot || 1, brl,
+            contrato.forma || null, 'lançado junto com o contrato').run();
+          await env.DB.prepare("UPDATE parcelas SET pago=?,status='paga' WHERE id=?")
+            .bind(x.valor, x.id).run();
+          pagas += 1;
+        }
+      }
+      return json({ ok: true, id: contrato.id, parcelas_pagas: pagas });
     }
 
     if (rota.startsWith('/contratos/') && metodo === 'PUT') {

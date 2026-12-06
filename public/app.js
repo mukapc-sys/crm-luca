@@ -14,6 +14,24 @@ function toast(msg) {
   clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('on'), 2600);
 }
 
+/* Confirmação que não dá para não ver. O aviso pequeno no rodapé some em dois
+   segundos e some junto com a dúvida: já houve ficha de consulta que ele achou
+   que tinha salvado e não tinha. Para o que custa uma call inteira, o sistema
+   ocupa a tela e diz que gravou. */
+function salvou(msg, detalhe = '') {
+  const el = document.createElement('div');
+  el.className = 'salvou';
+  el.innerHTML = `<div class="salvou-cx">
+      <div class="salvou-ok" aria-hidden="true">✓</div>
+      <b>${esc(msg)}</b>
+      ${detalhe ? `<small>${esc(detalhe)}</small>` : ''}
+    </div>`;
+  document.body.appendChild(el);
+  const sai = () => { el.classList.add('fora'); setTimeout(() => el.remove(), 260); };
+  el.onclick = sai;
+  setTimeout(sai, 2200);
+}
+
 async function api(rota, opt = {}) {
   const r = await fetch('/api' + rota, {
     ...opt,
@@ -47,11 +65,12 @@ const zap = (tel, msg = '') => {
    colorida — e de longe, batendo o olho no dia, as situações se pareciam. O
    que ele precisa é distinguir sem ler. */
 const CORES_COMPROMISSO = {
-  marcado:   { bg: '#E09112', txt: '#fff', borda: '#B97200' },
-  treino:    { bg: '#1E8E5A', txt: '#fff', borda: '#14653C' },
-  plano:     { bg: '#2C62B6', txt: '#fff', borda: '#1B4079' },
-  feito:     { bg: '#6B7A86', txt: '#fff', borda: '#4E5A64' },
-  cancelado: { bg: '#C0392B', txt: '#fff', borda: '#93261A' },
+  marcado:      { bg: '#6B7A86', txt: '#fff', borda: '#4E5A64' },  // cinza
+  feito:        { bg: '#1E8E5A', txt: '#fff', borda: '#14653C' },  // verde
+  plano:        { bg: '#E07B1F', txt: '#fff', borda: '#B35F10' },  // laranja
+  treino:       { bg: '#2C62B6', txt: '#fff', borda: '#1B4079' },  // azul
+  plano_treino: { bg: '#7A3FB0', txt: '#fff', borda: '#58287F' },  // roxo
+  cancelado:    { bg: '#C0392B', txt: '#fff', borda: '#93261A' },  // vermelho
 };
 
 /* Os tipos saem de Configurações para o Luca criar o que precisar — ele tem
@@ -72,18 +91,47 @@ function tiposCompromisso() {
   return l.length ? l : [{ chave: 'consulta', rot: 'Consulta' }];
 }
 
+/* "3ª feira" em vez de só a data: ele lê a semana por dia da semana, não por
+   número. Domingo e sábado saem por extenso porque ninguém diz "1ª feira". */
+const SEMANA_FEIRA = ['domingo', '2ª feira', '3ª feira', '4ª feira',
+  '5ª feira', '6ª feira', 'sábado'];
+
+function diaDaSemana(iso) {
+  const d = new Date(String(iso).slice(0, 10) + 'T12:00:00');
+  return Number.isNaN(d.getTime()) ? '' : SEMANA_FEIRA[d.getDay()];
+}
+
+/* Quais blocos do Início ele deixou recolhidos. Fica no navegador porque é
+   preferência de tela, não dado do consultório. */
+const RECOLHIDOS = new Set((() => {
+  try { return JSON.parse(localStorage.getItem('crm_recolhidos') || '[]'); }
+  catch { return []; }
+})());
+
+function recolherBloco(chave) {
+  const el = document.querySelector(`[data-bloco="${chave}"]`);
+  if (!el) return;
+  const fechando = !el.classList.contains('fechado');
+  el.classList.toggle('fechado', fechando);
+  if (fechando) RECOLHIDOS.add(chave); else RECOLHIDOS.delete(chave);
+  try { localStorage.setItem('crm_recolhidos', JSON.stringify([...RECOLHIDOS])); }
+  catch { /* navegador sem storage: recolhe só nesta sessão */ }
+}
+
 const rotuloCompromisso = (t) => (tiposCompromisso().find((x) => x.chave === t) || {}).rot || t || '—';
 /* O que falta depois da call vira situação do compromisso: é na agenda que
    ele olha o dia, então a pendência mora junto do horário, não numa lista à
-   parte. Verde é treino, azul é plano — as cores que ele já usa. */
+   parte. Cada pendência tem a sua cor, e quando faltam as duas a cor é
+   própria — antes ele tinha que escolher uma das duas e a outra sumia. */
 const ROTULO_COMPROMISSO = {
-  marcado: 'Marcado',
-  treino: 'Pendente montar o treino',
-  plano: 'Pendente enviar o plano',
-  feito: 'Realizado',
+  marcado: 'Atendimento agendado',
+  feito: 'Realizado, sem pendências',
+  plano: 'Pendente enviar o plano alimentar',
+  treino: 'Pendente enviar o treino',
+  plano_treino: 'Pendente enviar o plano e o treino',
   cancelado: 'Cancelado',
 };
-const STATUS_COMPROMISSO = ['marcado', 'treino', 'plano', 'feito', 'cancelado'];
+const STATUS_COMPROMISSO = ['marcado', 'plano', 'treino', 'plano_treino', 'feito', 'cancelado'];
 
 // Objetivos ficam no banco: o Luca cria e renomeia em Configurações.
 let OBJETIVOS = ['Emagrecimento', 'Definição muscular', 'Ganho de massa muscular', 'Manutenção do peso'];
@@ -264,7 +312,7 @@ async function telaHome() {
       <div class="txt"><b>${nomeCompleto(c)}</b>
         <small>Parcela ${c.numero}/${c.total} · ${money(c.valor - c.pago, c.moeda)} · vence ${dataBR(c.vencimento)}</small></div>
       <button class="btn zap mini" onclick="waEnviar(${c.paciente_id},'cobranca_manual',{parcela:'${c.numero}/${c.total}',valor:'${money(c.valor - c.pago, c.moeda)}',vencimento:'${dataBR(c.vencimento)}',ref:{ref_tipo:'parcela',ref_id:${c.id}}},telaHome)">WhatsApp</button>
-      <button class="btn mini" onclick="abrirPagamento(${c.paciente_id},${c.id},${c.valor - c.pago},'${c.moeda}')">Receber</button>
+      <button class="btn mini" onclick="abrirPagamento(${c.paciente_id},${c.id},${c.valor - c.pago},'${c.moeda}',null,'${esc(c.vencimento || '')}')">Receber</button>
     </div>`;
 
   const linhaRen = (r) => `
@@ -285,7 +333,8 @@ async function telaHome() {
       <span class="tag ${a.em === 0 ? 'atrasada' : 'hoje'}">${
         a.em === 0 ? 'hoje' : a.em === 1 ? 'amanhã' : dataBR(a.quando).slice(0, 5)}</span>
       <div class="txt"><b>${nomeCompleto(a)}</b>
-        <small>${a.faz ? `faz ${a.faz} anos` : 'aniversário'}${
+        <small>${a.em > 1 ? diaDaSemana(a.quando) + ' · ' : ''}${
+          a.faz ? `faz ${a.faz} anos` : 'aniversário'}${
           a.pais ? ' · ' + esc(a.pais) : ''}</small></div>
       <button class="btn zap mini" onclick="felicitar(${a.id})">WhatsApp</button>
       <button class="btn mini ghost" onclick="abrirPaciente(${a.id})">Ficha</button>
@@ -336,11 +385,25 @@ async function telaHome() {
   const agendaHoje = doDia.filter((x) => x.hoje);
   const agendaDepois = doDia.filter((x) => !x.hoje);
 
-  const bloco = (titulo, itens, render, vazio, destaque) => `
-    <div class="card"${destaque && itens.length ? ' style="border-color:var(--ouro);border-width:2px"' : ''}>
-      <h3>${titulo} ${itens.length ? `<span class="tag" style="margin-left:6px">${itens.length}</span>` : ''}</h3>
-      ${itens.length ? itens.map(render).join('') : `<p class="vazio">${vazio}</p>`}
+  /* Cada bloco recolhe pela setinha, e o que ele recolhe fica recolhido na
+     próxima vez que abrir o Início. Com cobrança, agenda, follow-up, renovação
+     e aniversário na mesma página, o que importa para ele num dia empurra o
+     resto para o fim da rolagem. */
+  const bloco = (titulo, itens, render, vazio, destaque) => {
+    const chave = 'home_' + semAcento(titulo).replace(/[^a-z0-9]+/g, '_');
+    const fechado = RECOLHIDOS.has(chave);
+    return `
+    <div class="card bloco-home${fechado ? ' fechado' : ''}" data-bloco="${chave}"
+      ${destaque && itens.length ? 'style="border-color:var(--ouro);border-width:2px"' : ''}>
+      <h3 onclick="recolherBloco('${chave}')" title="${fechado ? 'Abrir' : 'Recolher'}">
+        <span class="seta" aria-hidden="true">▾</span>
+        ${titulo} ${itens.length ? `<span class="tag" style="margin-left:6px">${itens.length}</span>` : ''}
+      </h3>
+      <div class="bloco-corpo">
+        ${itens.length ? itens.map(render).join('') : `<p class="vazio">${vazio}</p>`}
+      </div>
     </div>`;
+  };
 
   $('#tela').innerHTML = `
     <div id="formNovos"></div>
@@ -554,12 +617,17 @@ async function excluirPaciente(id) {
 async function verFuso(fuso) {
   if (!fuso) return;
   let l = [];
-  try { l = (await api('/pacientes?fuso=' + encodeURIComponent(fuso) + '&limite=300')).pacientes || []; }
-  catch (e) { return toast(e.message); }
+  // só quem está ativo: a lista serve para decidir a quem ligar agora, e
+  // encerrado no meio só atrapalha a leitura
+  try {
+    l = (await api('/pacientes?fuso=' + encodeURIComponent(fuso)
+      + '&status=ativo&limite=300')).pacientes || [];
+  } catch (e) { return toast(e.message); }
   modal(`Quem está em ${fuso}`, `
     <p class="dica">Agora são <b>${horaNoFuso(fuso)}</b> lá.
-      ${l.length} paciente${l.length === 1 ? '' : 's'} neste fuso.</p>
-    ${!l.length ? '<p class="vazio">Ninguém cadastrado neste fuso.</p>' : `
+      ${l.length} paciente${l.length === 1 ? '' : 's'} ativo${
+        l.length === 1 ? '' : 's'} neste fuso.</p>
+    ${!l.length ? '<p class="vazio">Nenhum paciente ativo neste fuso.</p>' : `
       <div class="det-lista"><table><thead><tr>
         <th>Paciente</th><th>Cidade</th><th>Situação</th><th></th>
       </tr></thead><tbody>${l.map((p) => `<tr>
@@ -758,7 +826,7 @@ async function verDetalhe(card, de, ate) {
                 .replace(/'/g, '&#39;')})'>Editar</button>
                <button class="btn mini ghost" style="color:var(--erro)"
                 onclick="excluirPagamento(${x.pagamento_id})">Excluir</button>`
-            : x.parcela_id ? `<button class="btn mini" onclick="fecharModal(true);abrirPagamento(${x.paciente_id},${x.parcela_id},${x.valor},'${x.moeda}')">Receber</button>` : ''}
+            : x.parcela_id ? `<button class="btn mini" onclick="fecharModal(true);abrirPagamento(${x.paciente_id},${x.parcela_id},${x.valor},'${x.moeda}',null,'${esc(x.quando || '')}')">Receber</button>` : ''}
         </td>
       </tr>`;
   };
@@ -1854,7 +1922,8 @@ async function abrirPaciente(id, aba) {
           <td>${money(x.valor, x.moeda)}${x.pago ? ` <small style="color:var(--ok)">pago ${money(x.pago, x.moeda)}</small>` : ''}</td>
           <td>${dataBR(x.vencimento)}</td>
           <td><span class="tag ${x.status === 'paga' ? 'ativo' : x.vencimento < hojeISO() ? 'devendo' : ''}">${x.status}</span></td>
-          <td>${x.status !== 'paga' ? `<button class="btn mini" onclick="abrirPagamento(${p.id},${x.id},${x.valor - x.pago},'${x.moeda}')">Receber</button>` : ''}</td>
+          <td>${x.status !== 'paga' ? `<button class="btn mini" onclick="abrirPagamento(${p.id},${x.id},${x.valor - x.pago},'${x.moeda}',null,'${
+            esc(x.vencimento || '')}')">Receber</button>` : ''}</td>
         </tr>`).join('')}</tbody></table>`}
 
       ${!(d.pagamentos || []).length ? '' : `
@@ -1980,7 +2049,12 @@ function tiraDoPaciente(p, pesoAtual) {
       : '<span class="tira-falta">sem altura</span>',
     kg ? `<b>${soKg(kg)}</b> <small>${soLb(kg)}</small>`
       : '<span class="tira-falta">sem peso</span>',
-    hora && hora !== '—' ? `<small>${esc(p.cidade || p.fuso)}</small>\n      <b class="tira-hora" title="Ver quem está neste fuso"\n        onclick="verFuso('${esc(p.fuso)}')">${hora}</b>` : '',
+    hora && hora !== '—'
+      // a cidade clica junto com a hora: é nela que ele pensa, não no fuso
+      ? `<span class="tira-hora" title="Ver os pacientes ativos deste fuso"
+          onclick="verFuso('${esc(p.fuso)}')"><small>${esc(p.cidade || p.fuso)}</small>
+          <b>${hora}</b></span>`
+      : '',
   ].filter(Boolean);
   return `<div class="tira-pac">${itens.join('<i>·</i>')}</div>`;
 }
@@ -2710,7 +2784,10 @@ async function abrirConsulta(pacienteId, consultaId) {
       if (consultaId) await api('/consultas/' + consultaId, { method: 'PUT', body });
       else await api('/consultas', { method: 'POST', body });
       liberar();
-      fecharModal(true); toast('Ficha salva');
+      // o detalhe sai do formulário antes de fechar: depois o campo não existe
+      const quem = `${nomeCompleto(p).replace(/<[^>]*>/g, '')} · ${dataBR($('#cData').value)}`;
+      fecharModal(true);
+      salvou('Ficha de consulta salva', quem);
       CACHE.pacientes = null;   // a altura pode ter mudado o cadastro
       if (TELA === 'pacientes') carregarPacientes(true); else if (TELA === 'home') telaHome();
     } catch (e) { toast(e.message); }
@@ -2791,7 +2868,20 @@ async function abrirContrato(pacienteId) {
     <div class="grid g2">
       <div><label>Plano</label><select id="kPlano">
         <option value="">— escolher —</option>
-        ${PLANOS.filter((p) => p.ativo).map((p) => `<option value="${p.id}" data-dias="${p.dias}" data-brl="${p.preco_brl}" data-usd="${p.preco_usd}">${esc(p.codigo)} — ${esc(p.nome)}</option>`).join('')}
+        ${(() => {
+          /* Os favoritos primeiro, no próprio grupo. São 39 planos no catálogo
+             e ele vende meia dúzia: rolar a lista inteira toda venda é tempo
+             perdido. O resto continua ali embaixo, para a venda fora do comum. */
+          const ativos = PLANOS.filter((p) => p.ativo);
+          const linha = (p) => `<option value="${p.id}" data-dias="${p.dias}"
+            data-brl="${p.preco_brl}" data-usd="${p.preco_usd}"
+            >${esc(p.codigo)} — ${esc(p.nome)}</option>`;
+          const fav = ativos.filter((p) => p.favorito);
+          const resto = ativos.filter((p) => !p.favorito);
+          if (!fav.length) return ativos.map(linha).join('');
+          return `<optgroup label="★ Favoritos">${fav.map(linha).join('')}</optgroup>`
+            + (resto.length ? `<optgroup label="Demais planos">${resto.map(linha).join('')}</optgroup>` : '');
+        })()}
       </select></div>
       <div><label>Forma de pagamento</label><select id="kForma">
         ${FORMAS.map((f) => `<option>${f}</option>`).join('')}</select></div>
@@ -2806,6 +2896,17 @@ async function abrirContrato(pacienteId) {
       <div><label>Equivalente a receber</label>
         <input id="kLiquido" readonly tabindex="-1"
           style="font-weight:650;background:var(--fundo-2);cursor:default"></div>
+    </div>
+    <div class="card" style="margin-top:12px;padding:12px 14px;background:var(--areia)">
+      <label style="display:flex;gap:9px;align-items:center;cursor:pointer;font-weight:650">
+        <input type="checkbox" id="kPago" style="width:auto">
+        <span>Já recebi este valor</span></label>
+      <div id="kPagoCx" style="display:none;margin-top:10px">
+        <div class="grid g2">
+          <div><label>Recebido em</label><input id="kPagoEm" type="date"></div>
+          <div id="kPagoQuando" style="font-size:12.5px;color:var(--txt-2);padding-top:26px"></div>
+        </div>
+      </div>
     </div>
     <div style="margin-top:10px"><label>Observações</label><input id="kObs"></div>
     <p style="font-size:12.5px;color:var(--txt-2);margin:10px 0 0">
@@ -2849,15 +2950,50 @@ async function abrirContrato(pacienteId) {
   ['kValor', 'kDesc', 'kParc'].forEach((k) => { $('#' + k).oninput = pintarLiquido; });
   pintarLiquido();
 
+  /* Lançando o histórico, o contrato já foi recebido. A data do recebimento
+     começa no início do contrato — é o que ele tem na planilha — e é ela que
+     define a cotação do dólar daquele dia. Parcelado, cada parcela entra no
+     próprio vencimento, senão o faturamento do mês fica todo num mês só. */
+  const pintarPago = () => {
+    const on = $('#kPago').checked;
+    $('#kPagoCx').style.display = on ? '' : 'none';
+    if (!on) return;
+    if (!$('#kPagoEm').value) $('#kPagoEm').value = $('#kIni').value || hojeISO();
+    const q = Math.max(1, Number($('#kParc').value) || 1);
+    $('#kPagoQuando').innerHTML = q > 1
+      ? `As ${q} parcelas entram como recebidas nesta data.<br>
+         <a href="#" id="kPagoVenc" style="color:var(--navy-3)">cada uma no seu vencimento</a>`
+      : 'A parcela entra como recebida nesta data.';
+    const lk = $('#kPagoVenc');
+    if (lk) lk.onclick = (e) => {
+      e.preventDefault();
+      $('#kPagoEm').value = '';
+      $('#kPagoQuando').innerHTML = `Cada parcela entra no próprio vencimento.<br>
+        <a href="#" id="kPagoUm" style="color:var(--navy-3)">todas numa data só</a>`;
+      $('#kPagoUm').onclick = (ev) => { ev.preventDefault(); pintarPago(); };
+    };
+  };
+  $('#kPago').onchange = pintarPago;
+  $('#kIni').addEventListener('change', () => {
+    if ($('#kPago').checked && $('#kPagoEm').value) $('#kPagoEm').value = $('#kIni').value;
+  });
+  $('#kParc').addEventListener('input', () => { if ($('#kPago').checked) pintarPago(); });
+
   $('#salvarCon').onclick = async () => {
     try {
-      await api('/contratos', { method: 'POST', body: {
+      const r = await api('/contratos', { method: 'POST', body: {
         paciente_id: pacienteId, plano_id: $('#kPlano').value || null,
         data_inicial: $('#kIni').value, data_final: $('#kFim').value,
         valor_cobrado: $('#kValor').value, moeda: $('#kMoeda').value, forma: $('#kForma').value,
         desconto: $('#kDesc').value || null,
+        ja_pago: $('#kPago').checked ? 1 : 0,
+        pago_em: $('#kPago').checked ? ($('#kPagoEm').value || null) : null,
         qtd_parcelas: $('#kParc').value, obs: $('#kObs').value } });
-      fecharModal(); toast('Contrato criado'); abrirPaciente(pacienteId);
+      fecharModal();
+      const n = Number(r && r.parcelas_pagas) || 0;
+      if (n) salvou('Contrato criado e recebido', `${n} parcela${n === 1 ? '' : 's'} lançada${n === 1 ? '' : 's'} como paga${n === 1 ? '' : 's'}`);
+      else toast('Contrato criado');
+      abrirPaciente(pacienteId);
     } catch (e) { toast(e.message); }
   };
 }
@@ -2887,6 +3023,16 @@ async function corrigirPagamento(pacienteId, pg) {
   abrirPagamento(pacienteId, pg.parcela_id || null, devido, moeda, pg);
 }
 
+/* A data abre no vencimento da parcela quando ele já passou, não em hoje.
+   Lançando histórico, a data de hoje puxava a cotação de hoje e o valor em
+   real saía errado — US$ 300 de março convertidos pelo dólar de dezembro.
+   Vencimento no futuro é adiantamento: aí hoje é o dia certo. */
+function dataPadraoRecebimento(vencimento) {
+  const v = String(vencimento || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return hojeISO();
+  return v < hojeISO() ? v : hojeISO();
+}
+
 /* ---------- registrar e corrigir pagamento ----------
    `pg` vindo preenchido abre em modo de correção: o Luca lança no dia e
    descobre depois que a data, o valor ou a forma estavam errados, e refazer
@@ -2894,14 +3040,22 @@ async function corrigirPagamento(pacienteId, pg) {
 
    O desconto é do app: abate a parcela para ela fechar, mas não entra como
    recebido. Faturamento é o que entrou na conta; o resto é desconto. */
-async function abrirPagamento(pacienteId, parcelaId, valor, moeda, pg) {
+async function abrirPagamento(pacienteId, parcelaId, valor, moeda, pg, vencimento) {
   const editando = !!(pg && pg.id);
   const corpo = `
     <div class="grid g2">
       <div><label>Data do recebimento</label><input id="gData" type="date"
-        value="${esc(editando ? (pg.data || '').slice(0, 10) : hojeISO())}"></div>
-      <div><label>Forma</label><select id="gForma">${FORMAS.map((f) =>
-        `<option${editando && pg.forma === f ? ' selected' : ''}>${f}</option>`).join('')}</select></div>
+        value="${esc(editando ? (pg.data || '').slice(0, 10) : dataPadraoRecebimento(vencimento))}"></div>
+      <div><label>Forma</label><select id="gForma">${(() => {
+        /* O pix vinha marcado só por ser o primeiro da lista, e a maior parte
+           do que ele recebe é em dólar, por zelle. Agora o padrão é zelle, e
+           só cai em pix quando a cobrança é em real. Corrigindo, vale o que
+           estava gravado. */
+        const padrao = editando ? pg.forma
+          : ((editando ? pg.moeda : moeda) === 'BRL' ? 'pix' : 'zelle');
+        return FORMAS.map((f) =>
+          `<option${f === padrao ? ' selected' : ''}>${f}</option>`).join('');
+      })()}</select></div>
       <div><label>Valor recebido</label><input id="gValor" type="number" step="0.01"
         value="${Number((editando ? pg.valor : valor) || 0).toFixed(2)}"></div>
       <div><label>Moeda</label><select id="gMoeda">${MOEDAS.map((m) =>
@@ -3274,15 +3428,13 @@ async function abrirCompromisso(id, dia) {
       paciente_id: $('#mPac').value || null, inicio: $('#mIni').value,
       local: $('#mLocal').value, obs: $('#mObs').value, status: $('#mSt').value };
     if (!body.titulo || !body.inicio) return toast('Informe título e data.');
-    /* Montar o treino é parte de entregar o plano, e era o pedaço que ficava
-       para trás: ele terminava a dieta, marcava como realizado, a agenda ficava
-       verde e ele não voltava mais naquele paciente. Então marcar como
-       realizado passa por esta pergunta, e sem o treino a situação vira
-       "pendente montar o treino" em vez de realizado. */
-    if (body.status === 'feito' && (c.status !== 'feito')) {
-      const r = await perguntarTreino();
+    /* Marcar como realizado passa pela conferência do que saiu: verde só
+       quando o plano alimentar e o treino foram enviados. O que faltar vira a
+       pendência com a cor dela, e o compromisso continua aparecendo. */
+    if (body.status === 'feito' && c.status !== 'feito') {
+      const r = await perguntarPendencias();
       if (r === null) return;
-      if (!r) body.status = 'treino';
+      body.status = r;
     }
     try {
       if (id) await api('/compromissos/' + id, { method: 'PUT', body });
@@ -3293,25 +3445,47 @@ async function abrirCompromisso(id, dia) {
     } catch (e) { toast(e.message); }
   };
 }
-/* Devolve true (montou), false (não montou) ou null (desistiu de salvar). */
-function perguntarTreino() {
+/* Antes de dar o atendimento por encerrado, confere o que de fato saiu.
+   Entregar é plano alimentar E treino, e era aí que furava: ele terminava a
+   dieta, marcava como realizado, a agenda ficava verde e o treino ficava para
+   trás sem nenhum aviso. Agora a situação sai daqui — verde só quando os dois
+   saíram, e cada pendência tem a sua cor.
+
+   Devolve a situação a gravar, ou null se ele desistiu de salvar. */
+function perguntarPendencias() {
   return new Promise((resolve) => {
-    modal('Antes de marcar como realizado', `
-      <p class="dica">Entregar o plano é dieta <b>e</b> treino. O treino é o
-        pedaço que costuma ficar para trás, e com a agenda verde não sobra
-        aviso de que falta.</p>
-      <p style="font-size:14px;font-weight:600;margin:10px 0 12px">
-        Você já montou o treino deste paciente?</p>
-      <p style="font-size:12.5px;color:var(--txt-2);margin:0">
-        Respondendo que não, a situação fica <b>pendente montar o treino</b> e o
-        compromisso continua aparecendo.</p>`, `
-      <button class="btn ghost" id="trVoltar">Voltar</button>
-      <button class="btn" id="trNao">Ainda não montei</button>
-      <button class="btn ouro" id="trSim">Já montei</button>`,
+    modal('O que já saiu para o paciente?', `
+      <p class="dica">Marque o que você já enviou. O que ficar desmarcado vira
+        pendência na agenda, com a cor dela, e o compromisso continua
+        aparecendo até sair.</p>
+      <label style="display:flex;gap:9px;align-items:center;cursor:pointer;
+        font-weight:600;padding:10px 0">
+        <input type="checkbox" id="pdPlano" style="width:auto">
+        <span>Plano alimentar enviado</span></label>
+      <label style="display:flex;gap:9px;align-items:center;cursor:pointer;
+        font-weight:600;padding:2px 0 10px">
+        <input type="checkbox" id="pdTreino" style="width:auto">
+        <span>Treino enviado</span></label>
+      <p id="pdResumo" style="font-size:13px;margin:4px 0 0"></p>`, `
+      <button class="btn ghost" id="pdVoltar">Voltar</button>
+      <button class="btn ouro" id="pdOk">Salvar</button>`,
     { empilhar: true, fundoNaoFecha: true });
-    $('#trVoltar').onclick = () => { fecharModal(true); resolve(null); };
-    $('#trNao').onclick = () => { fecharModal(true); resolve(false); };
-    $('#trSim').onclick = () => { fecharModal(true); resolve(true); };
+
+    const qual = () => {
+      const p = $('#pdPlano').checked, t = $('#pdTreino').checked;
+      return p && t ? 'feito' : p ? 'treino' : t ? 'plano' : 'plano_treino';
+    };
+    const pintar = () => {
+      const st = qual();
+      const c = CORES_COMPROMISSO[st];
+      $('#pdResumo').innerHTML = `Vai ficar como <b style="color:${c.bg}">${
+        ROTULO_COMPROMISSO[st]}</b>.`;
+    };
+    $('#pdPlano').onchange = pintar;
+    $('#pdTreino').onchange = pintar;
+    pintar();
+    $('#pdVoltar').onclick = () => { fecharModal(true); resolve(null); };
+    $('#pdOk').onclick = () => { const st = qual(); fecharModal(true); resolve(st); };
   });
 }
 
