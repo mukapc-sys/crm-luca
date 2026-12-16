@@ -9,9 +9,21 @@ let EU = null, PLANOS = [], TELA = 'home', CACHE = {};
 const esc = (s) => String(s == null ? '' : s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-function toast(msg) {
-  const t = $('#toast'); t.textContent = msg; t.classList.add('on');
-  clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('on'), 2600);
+/* `opc.acao` põe um "desfazer" no aviso. Serve para o que apaga: dispensar o
+   alerta errado não pode exigir ir atrás de onde desfazer. */
+function toast(msg, opc) {
+  const t = $('#toast');
+  t.textContent = msg;
+  if (opc && opc.acao) {
+    const b = document.createElement('button');
+    b.className = 'toast-acao';
+    b.textContent = opc.acao;
+    b.onclick = () => { t.classList.remove('on'); opc.aoClicar(); };
+    t.appendChild(b);
+  }
+  t.classList.add('on');
+  clearTimeout(t._t);
+  t._t = setTimeout(() => t.classList.remove('on'), opc && opc.acao ? 7000 : 2600);
 }
 
 /* Confirmação que não dá para não ver. O aviso pequeno no rodapé some em dois
@@ -149,7 +161,13 @@ async function carregarObjetivos(forcar) {
 const PAISES_BASE = ['Brasil', 'US', 'Portugal', 'Inglaterra', 'Canadá', 'Colômbia', 'Luxemburgo', 'Tchéquia'];
 let PAISES = [...PAISES_BASE];
 const STATUS = ['ativo', 'devendo', 'encerrado', 'parceria', 'lead'];
-const FORMAS = ['pix', 'asaas', 'infinity', 'zelle', 'paypal', 'outro'];
+/* Zelle na frente: a maior parte do que ele recebe vem dos EUA. O pix vinha
+   primeiro só por ordem alfabética e acabava marcado sozinho em toda venda. */
+const FORMAS = ['zelle', 'pix', 'asaas', 'infinity', 'paypal', 'outro'];
+// a forma que já vem marcada acompanha a moeda da cobrança
+const formaPadrao = (moeda) => (moeda === 'BRL' ? 'pix' : 'zelle');
+const opcoesForma = (moeda) => FORMAS.map((f) =>
+  `<option${f === formaPadrao(moeda) ? ' selected' : ''}>${f}</option>`).join('');
 const MOEDAS = ['BRL', 'USD', 'GBP', 'EUR'];
 
 /* ==========================================================
@@ -315,14 +333,32 @@ async function telaHome() {
       <button class="btn mini" onclick="abrirPagamento(${c.paciente_id},${c.id},${c.valor - c.pago},'${c.moeda}',null,'${esc(c.vencimento || '')}')">Receber</button>
     </div>`;
 
-  const linhaRen = (r) => `
+  /* "Renovações em aberto" dizia "12d · a_abordar" — contagem sem unidade e o
+     nome interno da etapa. Agora diz em português quando o plano acaba e o que
+     fazer: falar, fechar a renovação ou marcar que não vai renovar. */
+  const linhaRen = (r) => {
+    const d = r.dias;
+    const venceu = d != null && d < 0;
+    const quando = d == null ? 'sem data'
+      : venceu ? `venceu há ${Math.abs(d)} dia${Math.abs(d) === 1 ? '' : 's'}`
+        : d === 0 ? 'vence hoje'
+          : `vence em ${d} dia${d === 1 ? '' : 's'}`;
+    return `
     <div class="linha-aviso">
-      <span class="tag ${r.dias != null && r.dias <= 7 ? 'atrasada' : 'hoje'}">${r.dias != null ? r.dias + 'd' : '—'}</span>
+      <span class="tag ${venceu || (d != null && d <= 7) ? 'atrasada' : 'hoje'}"
+        style="white-space:nowrap">${quando}</span>
       <div class="txt"><b>${nomeCompleto(r)}</b>
-        <small>${esc(r.codigo_plano || 'Plano')} termina ${dataBR(r.data_final)} · ${ROTULO_ETAPA[r.etapa] || r.etapa}</small></div>
-      <button class="btn zap mini" onclick="waEnviar(${r.paciente_id},'followup_venda',{plano:'${esc(r.codigo_plano || '')}',data_fim:'${dataBR(r.data_final)}'},telaHome)">WhatsApp</button>
-      <button class="btn mini" onclick="resultadoCall(${r.id})">Resultado</button>
+        <small>${esc(r.codigo_plano || 'Plano')} acaba em ${dataBR(r.data_final)}${
+  r.valor_cobrado ? ` · pagava ${money(r.valor_cobrado, r.moeda_contrato || r.moeda || 'BRL')}` : ''}
+          ${r.etapa && r.etapa !== 'a_abordar'
+    ? ` · <b>${esc(ROTULO_ETAPA[r.etapa] || r.etapa)}</b>` : ' · ainda não falou com ele'}</small></div>
+      <button class="btn zap mini" onclick="waEnviar(${r.paciente_id},'followup_venda',{plano:'${esc(r.codigo_plano || '')}',data_fim:'${dataBR(r.data_final)}'},telaHome)">Falar</button>
+      <button class="btn mini" title="Lançar o plano novo deste paciente"
+        onclick="abrirContrato(${r.paciente_id})">Renovou</button>
+      <button class="btn mini ghost" title="Registrar que não vai renovar"
+        onclick="resultadoCall(${r.id})">Não vai</button>
     </div>`;
+  };
 
   /* Aniversário é a mensagem mais barata de mandar e a que mais rende: ele
      lembra de quem está pagando. Fica no mesmo formato de "Renovações em
@@ -363,6 +399,9 @@ async function telaHome() {
         <small>Fechou ${esc(f.codigo_plano || 'o plano')} em ${dataBR(f.data_inicial)} · formulário ainda não respondido</small></div>
       <button class="btn zap mini" onclick="reenviarFicha(${f.paciente_id})">Mandar o link</button>
       <button class="btn mini ghost" onclick="abrirPaciente(${f.paciente_id})">Ficha</button>
+      <button class="btn mini ghost" title="Tirar daqui — ele não vai responder"
+        onclick="dispensarFicha(${f.paciente_id})"
+        style="color:var(--txt-2)">Dispensar</button>
     </div>`;
 
   /* Call do funil e compromisso da agenda são coisas diferentes no banco, mas
@@ -407,7 +446,6 @@ async function telaHome() {
 
   $('#tela').innerHTML = `
     <div id="formNovos"></div>
-    <div id="avisoPlanos"></div>
     <div class="topo">
       <div><h1>Início</h1><p>${new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric', timeZone: 'America/Sao_Paulo' })}</p></div>
       <div class="dir">
@@ -437,7 +475,7 @@ async function telaHome() {
           ${d.renovacoes.length} em renovação</small></div>
     </div>
 
-    <div class="grid g2">
+    <div class="blocos-home">
       ${bloco('Hoje — calls e compromissos', agendaHoje, (x) => x.html,
         'Nada marcado para hoje. Hora de prospectar.', true)}
       ${bloco('Follow-ups combinados para hoje', d.follow_venda, linhaFollow,
@@ -462,42 +500,6 @@ async function telaHome() {
     </div>`;
 
   pintarFormulariosNovos();
-  pintarAvisoPlanos();
-}
-
-/* ---------- planos sem preço ----------
-   Os 39 planos vieram da planilha sem valor e com 30 dias chutados. Com isso
-   o faturamento previsto e o aviso de renovação saem errados, e ninguém além
-   do Luca sabe os números. O aviso fica no Início até ele resolver, e some
-   sozinho quando resolver. */
-async function pintarAvisoPlanos() {
-  const alvo = $('#avisoPlanos');
-  if (!alvo) return;
-  let d;
-  try { d = await api('/planos/pendencias'); } catch { return; }
-  const faltas = [];
-  if (d.sem_preco) faltas.push(`<b>${d.sem_preco}</b> ${d.sem_preco === 1
-    ? 'plano está sem preço' : 'planos estão sem preço'} (R$ 0 / US$ 0)`);
-  if (d.duracao_provisoria) faltas.push(`<b>${d.duracao_provisoria}</b> ${
-    d.duracao_provisoria === 1 ? 'plano está' : 'planos estão'} com duração de 30 dias,
-    que entrou como provisória na importação`);
-  if (d.contratos_sem_plano) faltas.push(`<b>${d.contratos_sem_plano}</b> ${
-    d.contratos_sem_plano === 1 ? 'contrato não está ligado' : 'contratos não estão ligados'
-    } a nenhum plano`);
-  if (!faltas.length) { alvo.innerHTML = ''; return; }
-  alvo.innerHTML = `
-    <div class="card aviso-planos">
-      <h3>Falta acertar a tabela de planos</h3>
-      <ul style="margin:8px 0 10px;padding-left:18px;font-size:13.5px;line-height:1.7">
-        ${faltas.map((f) => `<li>${f}</li>`).join('')}
-      </ul>
-      <p style="font-size:13px;color:var(--txt-2);margin:0 0 12px">
-        Enquanto ficar assim, o <b>faturamento previsto</b> e o
-        <b>aviso de renovação</b> saem errados${d.contratos_afetados
-          ? ` — são ${d.contratos_afetados} contratos usando plano sem preço` : ''}.
-        Preencha valor e duração de cada plano e este aviso desaparece.</p>
-      <button class="btn ouro" onclick="irPara('planos')">Ajustar os planos agora</button>
-    </div>`;
 }
 
 /* ---------- formulário recém-preenchido, esperando o ok ----------
@@ -527,11 +529,20 @@ async function pintarFormulariosNovos() {
           ${a.paciente_id ? `<button class="btn mini ghost"
             onclick="abrirPaciente(${a.paciente_id},'anamnese')">Ver respostas</button>` : ''}
           <button class="btn mini ghost" onclick="liberarAnamnese(${a.id})">Liberar</button>
-          ${a.paciente_id ? `<button class="btn mini ouro"
-            onclick="montarPlano(${a.id},${a.paciente_id})"
-            title="Libera e abre a ficha de consulta para montar o plano">Montar plano</button>` : ''}
         </div>`).join('')}
     </div>`;
+}
+
+/* "Vendeu e falta a ficha" é quem tem link de formulário aberto e nenhuma
+   anamnese. Dispensar apaga o link: sai da lista e o link pendente morre. */
+async function dispensarFicha(pacienteId) {
+  if (!confirm('Tirar este paciente da lista? O link de formulário que ele '
+    + 'recebeu deixa de valer. O cadastro e o contrato continuam.')) return;
+  try {
+    await api(`/pacientes/${pacienteId}/dispensar-ficha`, { method: 'POST', body: {} });
+  } catch (e) { return toast(e.message); }
+  toast('Tirado da lista');
+  telaHome();
 }
 
 async function liberarAnamnese(id, calado) {
@@ -587,8 +598,9 @@ async function excluirPaciente(id) {
     <p style="font-size:13px;color:var(--txt-2);margin:0 0 12px">
       É a mesma pessoa em dois cadastros? Então <b>Unificar cadastros</b> é melhor:
       junta o histórico e a busca continua achando pelo nome e pelo COD antigos.</p>
-    <label>Para confirmar, escreva o nome exatamente como está na ficha</label>
-    <input id="exNome" autocomplete="off" placeholder="${esc(p.nome || '')}">`, `
+    <label>Para confirmar, escreva <b>DELETAR</b></label>
+    <input id="exNome" autocomplete="off" placeholder="DELETAR"
+      style="text-transform:uppercase;letter-spacing:.5px">`, `
     <button class="btn ghost" onclick="fecharModal()">Cancelar</button>
     <button class="btn ghost" onclick="fecharModal(true);telaUnificar()">Unificar em vez disso</button>
     <button class="btn" id="exOk" disabled
@@ -596,7 +608,7 @@ async function excluirPaciente(id) {
   { empilhar: true });
 
   const campo = $('#exNome'), bt = $('#exOk');
-  const igual = () => campo.value.trim().toLowerCase() === String(p.nome || '').trim().toLowerCase();
+  const igual = () => campo.value.trim().toUpperCase() === 'DELETAR';
   campo.oninput = () => { bt.disabled = !igual(); };
   campo.focus();
   bt.onclick = async () => {
@@ -616,18 +628,35 @@ async function excluirPaciente(id) {
    outros na sequência. */
 async function verFuso(fuso) {
   if (!fuso) return;
-  let l = [];
-  // só quem está ativo: a lista serve para decidir a quem ligar agora, e
-  // encerrado no meio só atrapalha a leitura
-  try {
-    l = (await api('/pacientes?fuso=' + encodeURIComponent(fuso)
-      + '&status=ativo&limite=300')).pacientes || [];
-  } catch (e) { return toast(e.message); }
-  modal(`Quem está em ${fuso}`, `
-    <p class="dica">Agora são <b>${horaNoFuso(fuso)}</b> lá.
-      ${l.length} paciente${l.length === 1 ? '' : 's'} ativo${
-        l.length === 1 ? '' : 's'} neste fuso.</p>
-    ${!l.length ? '<p class="vazio">Nenhum paciente ativo neste fuso.</p>' : `
+  const rotulo = (FUSOS_COMUNS.find(([k]) => k === fuso) || [, fuso])[1];
+  modal(`Quem está em ${rotulo}`, `
+    <p class="dica">Agora são <b>${horaNoFuso(fuso)}</b> lá.</p>
+    <label style="display:flex;gap:8px;align-items:center;cursor:pointer;font-weight:600;
+      margin:0 0 10px"><input type="checkbox" id="fzAtivos" checked style="width:auto">
+      <span>Mostrar só os ativos</span></label>
+    <div id="fzLista"><p class="vazio">carregando…</p></div>`, `
+    <button class="btn ghost" onclick="fecharModal()">Fechar</button>`, { empilhar: true });
+
+  /* A lista serve para decidir a quem falar agora, então abre nos ativos. Mas
+     ele também procura aqui quem já foi paciente naquela cidade, e aí o filtro
+     tem de sair do caminho. */
+  async function pintar() {
+    const soAtivos = $('#fzAtivos').checked;
+    const alvo = $('#fzLista');
+    alvo.innerHTML = '<p class="vazio">carregando…</p>';
+    let l = [];
+    try {
+      l = (await api('/pacientes?fuso=' + encodeURIComponent(fuso)
+        + (soAtivos ? '&status=ativo' : '') + '&limite=300')).pacientes || [];
+    } catch (e) { alvo.innerHTML = `<p class="vazio">${esc(e.message)}</p>`; return; }
+    if (!l.length) {
+      alvo.innerHTML = `<p class="vazio">Nenhum paciente${
+        soAtivos ? ' ativo' : ''} neste fuso.</p>`;
+      return;
+    }
+    alvo.innerHTML = `
+      <p class="dica" style="margin-top:0">${l.length} paciente${l.length === 1 ? '' : 's'}${
+        soAtivos ? ' ativo' + (l.length === 1 ? '' : 's') : ''}.</p>
       <div class="det-lista"><table><thead><tr>
         <th>Paciente</th><th>Cidade</th><th>Situação</th><th></th>
       </tr></thead><tbody>${l.map((p) => `<tr>
@@ -636,8 +665,10 @@ async function verFuso(fuso) {
         <td><span class="tag ${p.status}">${esc(p.status || '')}</span></td>
         <td style="text-align:right"><button class="btn mini ghost"
           onclick="fecharModal(true);abrirPaciente(${p.id})">Ficha</button></td>
-      </tr>`).join('')}</tbody></table></div>`}`, `
-    <button class="btn ghost" onclick="fecharModal()">Fechar</button>`, { empilhar: true });
+      </tr>`).join('')}</tbody></table></div>`;
+  }
+  $('#fzAtivos').onchange = pintar;
+  pintar();
 }
 
 /* ---------- parabéns, com o texto à vista antes de sair ----------
@@ -1121,7 +1152,7 @@ async function fecharVenda(n) {
         ${PLANOS.filter((p) => p.ativo).map((p) => `<option value="${p.id}" data-dias="${p.dias}" data-brl="${p.preco_brl}" data-usd="${p.preco_usd}"${n.plano_id === p.id ? ' selected' : ''}>${esc(p.codigo)} — ${esc(p.nome)}</option>`).join('')}
       </select></div>
       <div><label>Forma de pagamento</label><select id="fvForma">
-        ${FORMAS.map((f) => `<option>${f}</option>`).join('')}</select></div>
+        ${opcoesForma(MOEDAS[0])}</select></div>
       <div><label>Início</label><input id="fvIni" type="date" value="${hojeISO()}"></div>
       <div><label>Término</label><input id="fvFim" type="date"></div>
       <div><label>Moeda</label><select id="fvMoeda">
@@ -1145,8 +1176,14 @@ async function fecharVenda(n) {
     const v = $('#fvMoeda').value === 'USD' ? op.dataset.usd : op.dataset.brl;
     if (Number(v) > 0 && !$('#fvValor').value) $('#fvValor').value = v;
   };
-  $('#fvPlano').onchange = sinc; $('#fvIni').onchange = sinc; $('#fvMoeda').onchange = sinc;
+  $('#fvPlano').onchange = sinc; $('#fvIni').onchange = sinc;
+  let fvFormaNaMao = false;
+  $('#fvMoeda').onchange = () => {
+    if (!fvFormaNaMao) $('#fvForma').value = formaPadrao($('#fvMoeda').value);
+    sinc();
+  };
   $('#fvForma').onchange = () => {
+    fvFormaNaMao = true;
     const m = { pix: 'BRL', asaas: 'BRL', infinity: 'BRL', zelle: 'USD', paypal: 'USD' }[$('#fvForma').value];
     if (m) { $('#fvMoeda').value = m; sinc(); }
   };
@@ -1317,6 +1354,7 @@ async function telaPacientes() {
       </select></div>
       <div><label>Plano</label><select id="fPlano">
         <option value="">Todos</option>
+        <option value="__sem"${FILTRO.plano === '__sem' ? ' selected' : ''}>— sem plano cadastrado</option>
         ${PLANOS.map((p) => `<option value="${esc(p.codigo)}"${FILTRO.plano === p.codigo ? ' selected' : ''}>${esc(p.codigo)}</option>`).join('')}
       </select></div>
       <div><label>Entrada</label><select id="fEntrada">
@@ -1474,9 +1512,21 @@ function pintarPacientes() {
     if (f.entrada === 'recentes' && !entrouNosUltimos(x, 60)) return false;
     if (f.entrada && f.entrada !== 'recentes'
         && String(x.entrada || '').slice(0, 7) !== f.entrada) return false;
-    if (f.plano && x.plano_atual !== f.plano) return false;
+    /* "Sem plano cadastrado" é o traço na coluna Plano: ou ninguém lançou o
+       contrato, ou o contrato ficou solto de plano. É por aqui que ele acha
+       quem fechou e não teve o dinheiro lançado. */
+    if (f.plano === '__sem') { if (x.plano_atual) return false; }
+    else if (f.plano && x.plano_atual !== f.plano) return false;
     if (!q) return true;
-    return [x.nome, x.apelido, x.cod, x.email, x.telefone]
+    /* Só número é busca por COD. Procurando "201" ele quer o COD 201, e vinham
+       junto todos os telefones que tivessem 201 em qualquer posição — o COD
+       certo ficava perdido no meio. O COD casa pelo começo ("20" acha 201 e
+       205), e o telefone só é procurado quando ele digita letra ou "+". */
+    if (/^\d+$/.test(q)) {
+      return [x.cod, x.cods_antigos].some((v) =>
+        String(v || '').toLowerCase().split(/[,;\s]+/).some((c) => c.startsWith(q)));
+    }
+    return [x.nome, x.apelido, x.cod, x.email, x.telefone, x.nomes_antigos, x.cods_antigos]
       .some((v) => (v || '').toString().toLowerCase().includes(q));
   };
 
@@ -1650,12 +1700,105 @@ function faixaAlertas(alertas, pacienteId) {
      parar para navegar faz ele deixar para depois — e depois não volta. */
   return `<div class="alertas">
     ${l.map((a, i) => `<span class="alerta${pacienteId ? ' editavel' : ''}"
-      title="${esc(a.pergunta || 'anotado por você')}${pacienteId ? ' — clique para editar' : ''}"
-      ${pacienteId ? `onclick="editarAlertas(${pacienteId},${i})"` : ''}>
-      <i aria-hidden="true">!</i>${esc(a.texto)}</span>`).join('')}
+      title="${esc(a.pergunta || 'anotado por você')}${pacienteId ? ' — clique para editar' : ''}">
+      <i aria-hidden="true">!</i>${pacienteId
+        ? `<b onclick="editarAlertas(${pacienteId},${i})">${esc(a.texto)}</b>
+           <u class="alerta-x" title="Dispensar este alerta"
+             onclick="event.stopPropagation();dispensarAlerta(${pacienteId},${
+               JSON.stringify(a.texto).replace(/"/g, '&quot;')})">×</u>`
+        : esc(a.texto)}</span>`).join('')}
     ${pacienteId ? `<button class="alerta-add" onclick="editarAlertas(${pacienteId},'novo')"
       title="Incluir outra alergia">+ incluir</button>` : ''}
   </div>`;
+}
+
+/* ---------- editar e apagar parcela ----------
+   O paciente troca de plano antes de pagar, ou desiste. Até aqui só dava para
+   apagar o contrato inteiro e refazer — e o histórico ia junto. */
+async function editarParcela(pacienteId, parcelaId) {
+  let d, x;
+  try {
+    d = await api('/pacientes/' + pacienteId);
+    x = (d.parcelas || []).find((v) => String(v.id) === String(parcelaId));
+  } catch (e) { return toast(e.message); }
+  if (!x) return toast('Parcela não encontrada.');
+  const recebido = (d.pagamentos || []).filter((g) => String(g.parcela_id) === String(parcelaId));
+
+  modal(`Parcela ${x.numero}/${x.total}`, `
+    ${recebido.length ? `<p class="dica" style="color:var(--alerta)">
+      Esta parcela já tem ${recebido.length} recebimento${recebido.length === 1 ? '' : 's'}
+      lançado${recebido.length === 1 ? '' : 's'}. Mudar o valor devido não mexe no que
+      já entrou — só recalcula se a parcela fecha.</p>` : ''}
+    <div class="grid g2">
+      <div><label>Valor devido</label>
+        <input id="epValor" type="number" step="0.01" value="${Number(x.valor || 0).toFixed(2)}"></div>
+      <div><label>Moeda</label><select id="epMoeda">${MOEDAS.map((m) =>
+        `<option${m === x.moeda ? ' selected' : ''}>${m}</option>`).join('')}</select></div>
+      <div><label>Vence em</label>
+        <input id="epVenc" type="date" value="${esc((x.vencimento || '').slice(0, 10))}"></div>
+      <div><label>Situação agora</label>
+        <div style="padding:9px 0;font-weight:650">${esc(x.status || '')}${
+          Number(x.pago) > 0 ? ` · recebido ${money(x.pago, x.moeda)}` : ''}</div></div>
+    </div>`, `
+    <button class="btn ghost" onclick="fecharModal()">Cancelar</button>
+    <button class="btn ghost" id="epApagar"
+      style="color:var(--erro);border-color:var(--erro)">Excluir parcela</button>
+    <button class="btn ouro" id="epOk">Salvar</button>`, { empilhar: true });
+
+  $('#epOk').onclick = async () => {
+    try {
+      await api('/parcelas/' + parcelaId, { method: 'PUT', body: {
+        valor: $('#epValor').value, moeda: $('#epMoeda').value, vencimento: $('#epVenc').value } });
+    } catch (e) { return toast(e.message); }
+    fecharModal(true); toast('Parcela atualizada');
+    CACHE.pacientes = null; abrirPaciente(pacienteId, 'financeiro');
+  };
+
+  $('#epApagar').onclick = async () => {
+    const aviso = recebido.length
+      ? `Apagar esta parcela apaga junto ${recebido.length} recebimento${
+        recebido.length === 1 ? '' : 's'} já lançado${recebido.length === 1 ? '' : 's'}. `
+        + 'Esse dinheiro sai do faturamento. Continuar?'
+      : 'Apagar esta parcela? As outras do contrato são renumeradas.';
+    if (!confirm(aviso)) return;
+    try {
+      await api('/parcelas/' + parcelaId,
+        { method: 'DELETE', body: { apagar_pagamentos: recebido.length ? 1 : 0 } });
+    } catch (e) { return toast(e.message); }
+    fecharModal(true); toast('Parcela excluída');
+    CACHE.pacientes = null; abrirPaciente(pacienteId, 'financeiro');
+  };
+}
+
+async function excluirContrato(pacienteId, contratoId) {
+  if (!confirm('Apagar este contrato? Vão junto as parcelas dele e os '
+    + 'recebimentos já lançados. Não tem desfazer.')) return;
+  try { await api('/contratos/' + contratoId, { method: 'DELETE' }); }
+  catch (e) { return toast(e.message); }
+  toast('Contrato excluído');
+  CACHE.pacientes = null;
+  abrirPaciente(pacienteId, 'financeiro');
+}
+
+/* O alerta que vem do formulário se refazia a cada abertura da ficha: apagar o
+   texto não adiantava, ele voltava. Dispensar guarda a decisão no cadastro. */
+async function dispensarAlerta(pacienteId, texto) {
+  try {
+    await api(`/pacientes/${pacienteId}/alerta`, { method: 'POST', body: { texto } });
+  } catch (e) { return toast(e.message); }
+  CACHE.pacientes = null;
+  toast('Alerta dispensado', {
+    acao: 'desfazer',
+    aoClicar: async () => {
+      try {
+        await api(`/pacientes/${pacienteId}/alerta`,
+          { method: 'POST', body: { texto, voltar: 1 } });
+      } catch (e) { return toast(e.message); }
+      CACHE.pacientes = null;
+      abrirPaciente(pacienteId);
+    },
+  });
+  abrirPaciente(pacienteId);
 }
 
 /* `foco` é qual alergia ele clicou: o índice na faixa, ou 'novo' para incluir.
@@ -1914,6 +2057,9 @@ async function abrirPaciente(id, aba) {
             <span class="tag">${esc(c.forma || '—')} ${c.qtd_parcelas}x</span>
             <span class="tag ${c.status === 'ativo' ? 'ativo' : 'encerrado'}">${c.status}</span>
             <small style="color:var(--txt-2);margin-left:auto">${dataBR(c.data_inicial)} → ${dataBR(c.data_final)}</small>
+            <button class="btn mini ghost" title="Apagar este contrato e as parcelas dele"
+              onclick="excluirContrato(${p.id},${c.id})"
+              style="color:var(--erro);border-color:var(--erro)">Excluir</button>
           </div></div>`).join('')}
       ${!d.parcelas.length ? '' : `<table style="margin-top:8px"><thead><tr>
           <th>Parcela</th><th>Valor</th><th>Vence</th><th>Situação</th><th></th></tr></thead><tbody>
@@ -1922,8 +2068,11 @@ async function abrirPaciente(id, aba) {
           <td>${money(x.valor, x.moeda)}${x.pago ? ` <small style="color:var(--ok)">pago ${money(x.pago, x.moeda)}</small>` : ''}</td>
           <td>${dataBR(x.vencimento)}</td>
           <td><span class="tag ${x.status === 'paga' ? 'ativo' : x.vencimento < hojeISO() ? 'devendo' : ''}">${x.status}</span></td>
-          <td>${x.status !== 'paga' ? `<button class="btn mini" onclick="abrirPagamento(${p.id},${x.id},${x.valor - x.pago},'${x.moeda}',null,'${
-            esc(x.vencimento || '')}')">Receber</button>` : ''}</td>
+          <td style="text-align:right;white-space:nowrap">
+            ${x.status !== 'paga' ? `<button class="btn mini" onclick="abrirPagamento(${p.id},${x.id},${x.valor - x.pago},'${x.moeda}',null,'${
+              esc(x.vencimento || '')}')">Receber</button>` : ''}
+            <button class="btn mini ghost" title="Mudar valor, vencimento ou moeda da parcela"
+              onclick="editarParcela(${p.id},${x.id})">Ajustar</button></td>
         </tr>`).join('')}</tbody></table>`}
 
       ${!(d.pagamentos || []).length ? '' : `
@@ -2049,9 +2198,20 @@ function tiraDoPaciente(p, pesoAtual) {
       : '<span class="tira-falta">sem altura</span>',
     kg ? `<b>${soKg(kg)}</b> <small>${soLb(kg)}</small>`
       : '<span class="tira-falta">sem peso</span>',
+    // TMB e gasto ficam aqui também: é o número que ele usa para montar o
+    // plano, e ir buscar noutra aba quebrava o ritmo da consulta
+    (() => {
+      const e = energiaDoCadastro(p, kg);
+      if (!e || !e.tmb) return '';
+      return `<span title="Harris-Benedict pelo cadastro${
+        e.fator ? ` · fator de atividade ${e.fator}` : ''}${
+        e.semSexo ? ' · sexo não informado: calculado como feminino' : ''}">
+        <b>${Math.round(e.tmb)}</b> <small>TMB${e.semSexo ? '*' : ''}</small>${
+  e.get ? ` <i>·</i> <b>${Math.round(e.get)}</b> <small>GET${e.semSexo ? '*' : ''}</small>` : ''}</span>`;
+    })(),
     hora && hora !== '—'
       // a cidade clica junto com a hora: é nela que ele pensa, não no fuso
-      ? `<span class="tira-hora" title="Ver os pacientes ativos deste fuso"
+      ? `<span class="tira-hora" title="Ver os pacientes deste fuso"
           onclick="verFuso('${esc(p.fuso)}')"><small>${esc(p.cidade || p.fuso)}</small>
           <b>${hora}</b></span>`
       : '',
@@ -2085,6 +2245,11 @@ function blocoAnamnese(a, p, pesoKg) {
   const idade = idadePor(p.nascimento);
   const kg = Number(pesoKg) || null;
   const cm = Number(p.altura_cm) || null;
+  /* TMB e gasto no mesmo quadro: é daqui que ele tira o número para montar o
+     plano, e estava só na aba de consulta — abrir outra aba no meio da leitura
+     da anamnese fazia ele perder onde estava. */
+  const e = energiaDoCadastro(p, kg);
+  const temEn = e && e.tmb;
   return `
     <div class="kpi-tmb" style="margin-bottom:12px">
       <div><span>Idade</span><b>${idade ? idade + ' anos' : '—'}</b></div>
@@ -2094,17 +2259,96 @@ function blocoAnamnese(a, p, pesoKg) {
       <div><span>Altura</span><b>${cm ? `${cm} cm` : '—'}
         <small style="font-size:12px;color:var(--txt-2);font-weight:400">
           ${cm ? ` · ${emPesInch(cm)}` : ''}</small></b></div>
+      <div><span>TMB${temEn && e.semSexo ? '*' : ''}</span><b>${
+  temEn ? Math.round(e.tmb) + ' kcal' : '—'}</b></div>
+      <div><span>GET${temEn && e.semSexo ? '*' : ''}</span><b>${
+  temEn && e.get ? Math.round(e.get) + ' kcal' : '—'}
+        <small style="font-size:12px;color:var(--txt-2);font-weight:400">
+          ${temEn && e.fator ? ` · fator ${e.fator}` : ''}</small></b></div>
       <div class="obs"><span>Formulário enviado em
         <b>${a.respondido_em ? dataBR(a.respondido_em) : '—'}</b> · origem ${esc(a.origem || '—')}
-        ${a.criado_em || a.created_at ? ` · registrado em ${dataBR(String(a.criado_em || a.created_at).slice(0, 10))}` : ''}</span></div>
+        ${a.criado_em || a.created_at ? ` · registrado em ${dataBR(String(a.criado_em || a.created_at).slice(0, 10))}` : ''}
+        ${temEn && e.semSexo ? ' · <b>*sexo não informado</b>: TMB calculado como feminino' : ''}
+        ${!temEn ? ' · sem TMB: falta ' + esc((FALTA_PRA_ENERGIA || []).join(', ') || 'peso, altura ou nascimento') : ''}</span></div>
     </div>
     <div class="card">
-      <div>${Object.entries(dados)
-        .filter(([, v]) => v !== null && v !== '' && String(v) !== 'nan')
-        .map(([k, v]) => `<div style="padding:7px 0;border-bottom:1px solid var(--linha)">
-          <label style="margin:0">${esc(k)}</label>
-          <div>${esc(PARECE_DATA.test(String(v)) ? dataResposta(v) : v)}</div></div>`).join('')}</div>
+      <div id="anaCabeca" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;
+        margin-bottom:8px">
+        <button class="btn ghost mini" id="anaTraduzir"
+          onclick="traduzirAnamnese(${a.id},${p.id})">Ver em português</button>
+        <small id="anaTradNota" style="color:var(--txt-2);font-size:12.5px"></small>
+      </div>
+      <div id="anaRespostas">${listaRespostas(dados, traducaoDe(a))}</div>
     </div>`;
+}
+
+const traducaoDe = (a) => {
+  try { return JSON.parse((a && a.traducao) || '{}'); } catch { return {}; }
+};
+
+/* A tradução é pedida uma vez e fica gravada: não muda, e refazer a cada
+   abertura da ficha deixaria a tela esperando à toa. */
+async function traduzirAnamnese(anamneseId, pacienteId) {
+  const bt = $('#anaTraduzir'), nota = $('#anaTradNota');
+  if (!bt) return;
+  bt.disabled = true; bt.textContent = 'traduzindo…';
+  nota.textContent = '';
+  let r;
+  try { r = await api(`/anamneses/${anamneseId}/traduzir`, { method: 'POST', body: {} }); }
+  catch (e) {
+    bt.disabled = false; bt.textContent = 'Ver em português';
+    return modal('Tradutor não conectado', `<p style="font-size:14px;line-height:1.6">
+      ${esc(e.message)}</p>`, '<button class="btn ghost" onclick="fecharModal()">Fechar</button>',
+    { empilhar: true });
+  }
+  let dados = {};
+  try {
+    const d = await api('/pacientes/' + pacienteId);
+    dados = JSON.parse((d.anamnese && d.anamnese.dados) || '{}');
+  } catch { dados = {}; }
+  $('#anaRespostas').innerHTML = listaRespostas(dados, r.traducao || {});
+  bt.disabled = false;
+  bt.textContent = 'Traduzir de novo';
+  nota.textContent = r.novas
+    ? `${r.novas} resposta${r.novas === 1 ? '' : 's'} traduzida${r.novas === 1 ? '' : 's'}`
+      + (r.faltam ? ` · ${r.faltam} ficaram de fora (limite por vez)` : '')
+      + (r.parcial ? ' · o tradutor parou no meio, clique de novo' : '')
+    : 'já estava traduzida';
+}
+
+/* As respostas em si. Fica separado porque a tradução repinta só esta parte. */
+function listaRespostas(dados, traducao) {
+  return Object.entries(dados)
+    .filter(([, v]) => v !== null && v !== '' && String(v) !== 'nan')
+    .map(([k, v]) => {
+      const txt = PARECE_DATA.test(String(v)) ? dataResposta(v) : String(v);
+      const pt = traducao && traducao[k];
+      return `<div style="padding:7px 0;border-bottom:1px solid var(--linha)">
+        <label style="margin:0">${esc(k)}</label>
+        <div>${esc(txt)}${emOncas(txt)}</div>
+        ${pt && pt !== txt ? `<div class="resp-pt">${esc(pt)}</div>` : ''}</div>`;
+    }).join('');
+}
+
+/* ---------- líquido em onças ----------
+   Metade dos pacientes mora nos EUA e mede em copo e onça. A resposta vem em
+   litro ou ml e ele tinha de abrir a calculadora para dizer quanto é. Sai ao
+   lado da resposta, sem substituir o que a pessoa escreveu. */
+function emOncas(txt) {
+  const s = String(txt || '');
+  // só o que é mesmo volume: "2 litros", "500ml", "1,5 L"
+  const m = s.match(/(\d+(?:[.,]\d+)?)\s*(litros?|litro|l|ml|mls|mililitros?)\b/i);
+  if (!m) return '';
+  const n = Number(String(m[1]).replace(',', '.'));
+  if (!(n > 0)) return '';
+  const unidade = m[2].toLowerCase();
+  const ml = /^(ml|mls|mililitro|mililitros)$/.test(unidade) ? n : n * 1000;
+  if (ml < 30 || ml > 20000) return '';      // fora disso não é copo d'água
+  const oz = ml / ML_POR_OZ;
+  const cups = oz / 8;
+  return ` <small class="em-oz" title="Padrão dos EUA: 1 fl oz = 29,5735 ml">≈ ${
+    oz.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} fl oz${
+    cups >= 1 ? ` · ${cups.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} cups` : ''}</small>`;
 }
 
 /* ---------- link do formulário de anamnese para um paciente ---------- */
@@ -2884,7 +3128,7 @@ async function abrirContrato(pacienteId) {
         })()}
       </select></div>
       <div><label>Forma de pagamento</label><select id="kForma">
-        ${FORMAS.map((f) => `<option>${f}</option>`).join('')}</select></div>
+        ${opcoesForma(MOEDAS[0])}</select></div>
       <div><label>Início</label><input id="kIni" type="date" value="${hojeISO()}"></div>
       <div><label>Término</label><input id="kFim" type="date"></div>
       <div><label>Moeda</label><select id="kMoeda">${MOEDAS.map((m) => `<option>${m}</option>`).join('')}</select></div>
@@ -2902,9 +3146,17 @@ async function abrirContrato(pacienteId) {
         <input type="checkbox" id="kPago" style="width:auto">
         <span>Já recebi este valor</span></label>
       <div id="kPagoCx" style="display:none;margin-top:10px">
+        <div id="kPagoModo" class="hide" style="margin-bottom:10px">
+          <label style="display:flex;gap:8px;align-items:center;cursor:pointer;font-weight:500">
+            <input type="radio" name="kPagoQuando" id="kPagoUmDia" value="dia" checked
+              style="width:auto"><span>Recebi tudo numa data só</span></label>
+          <label style="display:flex;gap:8px;align-items:center;cursor:pointer;font-weight:500">
+            <input type="radio" name="kPagoQuando" id="kPagoVenc" value="venc"
+              style="width:auto"><span>Cada parcela no próprio vencimento</span></label>
+        </div>
         <div class="grid g2">
           <div><label>Recebido em</label><input id="kPagoEm" type="date"></div>
-          <div id="kPagoQuando" style="font-size:12.5px;color:var(--txt-2);padding-top:26px"></div>
+          <div id="kPagoDica" style="font-size:12.5px;color:var(--txt-2);padding-top:26px"></div>
         </div>
       </div>
     </div>
@@ -2946,7 +3198,15 @@ async function abrirContrato(pacienteId) {
     if (m) { $('#kMoeda').value = m; sincroniza(); }
     pintarLiquido();
   };
-  $('#kMoeda').onchange = () => { sincroniza(); pintarLiquido(); };
+  /* Trocar a moeda troca a forma junto, enquanto ele não escolher uma à mão:
+     dólar é zelle, real é pix. Depois que ele mexe na forma, o CRM não mexe
+     mais — senão desfaz a escolha dele toda vez que o plano recalcula. */
+  let formaNaMao = false;
+  $('#kForma').addEventListener('change', () => { formaNaMao = true; });
+  $('#kMoeda').onchange = () => {
+    if (!formaNaMao) $('#kForma').value = formaPadrao($('#kMoeda').value);
+    sincroniza(); pintarLiquido();
+  };
   ['kValor', 'kDesc', 'kParc'].forEach((k) => { $('#' + k).oninput = pintarLiquido; });
   pintarLiquido();
 
@@ -2954,28 +3214,36 @@ async function abrirContrato(pacienteId) {
      começa no início do contrato — é o que ele tem na planilha — e é ela que
      define a cotação do dólar daquele dia. Parcelado, cada parcela entra no
      próprio vencimento, senão o faturamento do mês fica todo num mês só. */
+  /* Era um link que trocava o texto e limpava a data. Escolhendo parcelamento,
+     o texto se refazia e o campo da data sumia do caminho: não dava para
+     corrigir o dia depois. Agora a escolha é um par de opções e o campo da
+     data fica sempre na tela, sempre editável. */
+  let pagoNaMao = false;
   const pintarPago = () => {
     const on = $('#kPago').checked;
     $('#kPagoCx').style.display = on ? '' : 'none';
     if (!on) return;
-    if (!$('#kPagoEm').value) $('#kPagoEm').value = $('#kIni').value || hojeISO();
     const q = Math.max(1, Number($('#kParc').value) || 1);
-    $('#kPagoQuando').innerHTML = q > 1
-      ? `As ${q} parcelas entram como recebidas nesta data.<br>
-         <a href="#" id="kPagoVenc" style="color:var(--navy-3)">cada uma no seu vencimento</a>`
-      : 'A parcela entra como recebida nesta data.';
-    const lk = $('#kPagoVenc');
-    if (lk) lk.onclick = (e) => {
-      e.preventDefault();
-      $('#kPagoEm').value = '';
-      $('#kPagoQuando').innerHTML = `Cada parcela entra no próprio vencimento.<br>
-        <a href="#" id="kPagoUm" style="color:var(--navy-3)">todas numa data só</a>`;
-      $('#kPagoUm').onclick = (ev) => { ev.preventDefault(); pintarPago(); };
-    };
+    $('#kPagoModo').classList.toggle('hide', q < 2);
+    const porVencimento = q > 1 && $('#kPagoVenc').checked;
+    $('#kPagoEm').disabled = porVencimento;
+    if (!porVencimento && !$('#kPagoEm').value) {
+      $('#kPagoEm').value = $('#kIni').value || hojeISO();
+    }
+    $('#kPagoDica').textContent = porVencimento
+      ? `Cada uma das ${q} parcelas entra no dia em que vence.`
+      : q > 1
+        ? `As ${q} parcelas entram como recebidas nesta data.`
+        : 'A parcela entra como recebida nesta data. É esta data que define a cotação.';
   };
   $('#kPago').onchange = pintarPago;
+  $('#kPagoEm').addEventListener('input', () => { pagoNaMao = true; });
+  $('#kPagoUmDia').onchange = pintarPago;
+  $('#kPagoVenc').onchange = pintarPago;
+  // mudar o início acompanha a data do recebimento, até ele digitar uma data
   $('#kIni').addEventListener('change', () => {
-    if ($('#kPago').checked && $('#kPagoEm').value) $('#kPagoEm').value = $('#kIni').value;
+    if ($('#kPago').checked && !pagoNaMao) $('#kPagoEm').value = $('#kIni').value;
+    pintarPago();
   });
   $('#kParc').addEventListener('input', () => { if ($('#kPago').checked) pintarPago(); });
 
@@ -2987,7 +3255,9 @@ async function abrirContrato(pacienteId) {
         valor_cobrado: $('#kValor').value, moeda: $('#kMoeda').value, forma: $('#kForma').value,
         desconto: $('#kDesc').value || null,
         ja_pago: $('#kPago').checked ? 1 : 0,
-        pago_em: $('#kPago').checked ? ($('#kPagoEm').value || null) : null,
+        // sem data, o servidor lança cada parcela no próprio vencimento
+        pago_em: $('#kPago').checked && !$('#kPagoEm').disabled
+          ? ($('#kPagoEm').value || null) : null,
         qtd_parcelas: $('#kParc').value, obs: $('#kObs').value } });
       fecharModal();
       const n = Number(r && r.parcelas_pagas) || 0;
@@ -3370,6 +3640,19 @@ async function abrirCompromisso(id, dia) {
       <div><label>Situação</label><select id="mSt">
         ${STATUS_COMPROMISSO.map((s) => `<option value="${s}"${c.status === s ? ' selected' : ''}>${ROTULO_COMPROMISSO[s]}</option>`).join('')}</select></div>
     </div>
+    <!-- as pendências abriam numa segunda janela depois de salvar: eram dois
+         cliques a mais toda vez que ele concluía um atendimento. Agora elas
+         aparecem aqui mesmo, no instante em que ele marca "realizado". -->
+    <div id="mPend" class="card hide" style="margin-top:12px;padding:12px 14px;background:var(--areia)">
+      <b style="font-size:13.5px">O que já saiu para o paciente?</b>
+      <p style="font-size:12.5px;color:var(--txt-2);margin:4px 0 8px">
+        O que ficar desmarcado vira pendência na agenda, com a cor dela.</p>
+      <label style="display:flex;gap:9px;align-items:center;cursor:pointer;font-weight:600;padding:3px 0">
+        <input type="checkbox" id="pdPlano" style="width:auto"><span>Plano alimentar enviado</span></label>
+      <label style="display:flex;gap:9px;align-items:center;cursor:pointer;font-weight:600;padding:3px 0">
+        <input type="checkbox" id="pdTreino" style="width:auto"><span>Treino enviado</span></label>
+      <small id="pdResumo" style="display:block;margin-top:6px;font-weight:650"></small>
+    </div>
     <div style="margin-top:10px"><label>Observações</label><textarea id="mObs">${esc(c.obs || '')}</textarea></div>`;
 
   modal(id ? 'Compromisso' : 'Novo compromisso', corpo, `
@@ -3378,6 +3661,24 @@ async function abrirCompromisso(id, dia) {
     <button class="btn ouro" id="compVendeu">Vendeu!</button>
     <button class="btn ghost" onclick="fecharModal()">Cancelar</button>
     <button class="btn ouro" id="salvarComp">Salvar</button>`);
+
+  /* As pendências aparecem junto com "realizado" e somem quando ele muda de
+     ideia. Quem já estava concluído abre com as duas marcadas: concluído sem
+     pendência é exatamente isso. */
+  const pintarPend = () => {
+    const feito = $('#mSt').value === 'feito';
+    $('#mPend').classList.toggle('hide', !feito);
+    if (!feito) return;
+    const p = $('#pdPlano').checked, t = $('#pdTreino').checked;
+    $('#pdResumo').innerHTML = p && t
+      ? '<span style="color:var(--ok)">Fica verde: nada pendente.</span>'
+      : `Vai ficar como <b>${esc(ROTULO_COMPROMISSO[statusPelasPendencias()])}</b>.`;
+  };
+  if (c.status === 'feito') { $('#pdPlano').checked = true; $('#pdTreino').checked = true; }
+  $('#mSt').addEventListener('change', pintarPend);
+  $('#pdPlano').onchange = pintarPend;
+  $('#pdTreino').onchange = pintarPend;
+  pintarPend();
 
   // o atalho da ficha segue quem está escolhido agora, não quem estava ao abrir
   const ajustarFicha = (pid) => {
@@ -3430,12 +3731,9 @@ async function abrirCompromisso(id, dia) {
     if (!body.titulo || !body.inicio) return toast('Informe título e data.');
     /* Marcar como realizado passa pela conferência do que saiu: verde só
        quando o plano alimentar e o treino foram enviados. O que faltar vira a
-       pendência com a cor dela, e o compromisso continua aparecendo. */
-    if (body.status === 'feito' && c.status !== 'feito') {
-      const r = await perguntarPendencias();
-      if (r === null) return;
-      body.status = r;
-    }
+       pendência com a cor dela, e o compromisso continua aparecendo. As
+       caixinhas estão no próprio formulário, não numa segunda janela. */
+    if (body.status === 'feito') body.status = statusPelasPendencias();
     try {
       if (id) await api('/compromissos/' + id, { method: 'PUT', body });
       else await api('/compromissos', { method: 'POST', body });
@@ -3445,48 +3743,17 @@ async function abrirCompromisso(id, dia) {
     } catch (e) { toast(e.message); }
   };
 }
-/* Antes de dar o atendimento por encerrado, confere o que de fato saiu.
-   Entregar é plano alimentar E treino, e era aí que furava: ele terminava a
+/* Entregar é plano alimentar E treino, e era aí que furava: ele terminava a
    dieta, marcava como realizado, a agenda ficava verde e o treino ficava para
-   trás sem nenhum aviso. Agora a situação sai daqui — verde só quando os dois
-   saíram, e cada pendência tem a sua cor.
+   trás sem nenhum aviso. Verde só quando os dois saíram; o que faltar vira a
+   pendência com a cor dela.
 
-   Devolve a situação a gravar, ou null se ele desistiu de salvar. */
-function perguntarPendencias() {
-  return new Promise((resolve) => {
-    modal('O que já saiu para o paciente?', `
-      <p class="dica">Marque o que você já enviou. O que ficar desmarcado vira
-        pendência na agenda, com a cor dela, e o compromisso continua
-        aparecendo até sair.</p>
-      <label style="display:flex;gap:9px;align-items:center;cursor:pointer;
-        font-weight:600;padding:10px 0">
-        <input type="checkbox" id="pdPlano" style="width:auto">
-        <span>Plano alimentar enviado</span></label>
-      <label style="display:flex;gap:9px;align-items:center;cursor:pointer;
-        font-weight:600;padding:2px 0 10px">
-        <input type="checkbox" id="pdTreino" style="width:auto">
-        <span>Treino enviado</span></label>
-      <p id="pdResumo" style="font-size:13px;margin:4px 0 0"></p>`, `
-      <button class="btn ghost" id="pdVoltar">Voltar</button>
-      <button class="btn ouro" id="pdOk">Salvar</button>`,
-    { empilhar: true, fundoNaoFecha: true });
-
-    const qual = () => {
-      const p = $('#pdPlano').checked, t = $('#pdTreino').checked;
-      return p && t ? 'feito' : p ? 'treino' : t ? 'plano' : 'plano_treino';
-    };
-    const pintar = () => {
-      const st = qual();
-      const c = CORES_COMPROMISSO[st];
-      $('#pdResumo').innerHTML = `Vai ficar como <b style="color:${c.bg}">${
-        ROTULO_COMPROMISSO[st]}</b>.`;
-    };
-    $('#pdPlano').onchange = pintar;
-    $('#pdTreino').onchange = pintar;
-    pintar();
-    $('#pdVoltar').onclick = () => { fecharModal(true); resolve(null); };
-    $('#pdOk').onclick = () => { const st = qual(); fecharModal(true); resolve(st); };
-  });
+   Isto era uma segunda janela depois de salvar. Virou um par de caixinhas
+   dentro do próprio compromisso: a resposta é a mesma, sem os dois cliques. */
+function statusPelasPendencias() {
+  const p = $('#pdPlano') && $('#pdPlano').checked;
+  const t = $('#pdTreino') && $('#pdTreino').checked;
+  return p && t ? 'feito' : p ? 'treino' : t ? 'plano' : 'plano_treino';
 }
 
 async function excluirCompromisso(id) {
@@ -3997,6 +4264,8 @@ async function telaFinanceiro() {
       <div class="sigiloso">${colunas(serie)}</div>
     </div>
 
+    <div id="anual"></div>
+
     <div class="grid g2" style="margin-bottom:14px">
       <div class="card"><h3>Por moeda</h3>
         <p style="font-size:12.5px;color:var(--txt-2);margin:2px 0 10px">No período escolhido.</p>
@@ -4044,6 +4313,81 @@ async function telaFinanceiro() {
           <td><b>Total</b></td><td><b>${d.total.qtd}</b></td><td><b>${money(total, 'BRL')}</b></td>
         </tr></tfoot></table>`}</div>
     </div>`;
+
+  pintarAnual();
+}
+
+/* ---------- faturamento ano a ano ----------
+   Os cartões de cima respondem o período escolhido. Esta tabela responde a
+   pergunta que o período não alcança: como este dezembro está contra o
+   dezembro passado, e o ano contra o ano. Uma linha por ano, doze colunas.
+   A seta de cada mês compara com o mesmo mês do ano anterior — é a comparação
+   que faz sentido num negócio com sazonalidade (janeiro e setembro enchem). */
+const MES_CURTO = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun',
+  'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+
+async function pintarAnual() {
+  const alvo = $('#anual');
+  if (!alvo) return;
+  let d;
+  try { d = await api('/financeiro/anual'); } catch { return; }
+  const anos = d.anos || [];
+  if (!anos.length) return;
+
+  // o maior mês de todos dá a escala da barrinha dentro da célula
+  const pico = Math.max(...anos.flatMap((a) => a.meses.map((m) => (m ? m.total : 0))), 1);
+  const anterior = (ano, i) => {
+    const a = anos.find((x) => Number(x.ano) === Number(ano) - 1);
+    return a && a.meses[i] ? a.meses[i].total : null;
+  };
+
+  const seta = (atual, ant) => {
+    if (!(ant > 0) || !(atual > 0)) return '';
+    const v = Math.round(((atual - ant) / ant) * 100);
+    if (Math.abs(v) < 1) return '';
+    return `<i class="an-var ${v >= 0 ? 'sobe' : 'cai'}">${v >= 0 ? '▲' : '▼'}${Math.abs(v)}%</i>`;
+  };
+
+  alvo.innerHTML = `
+    <div class="card" style="margin-bottom:14px">
+      <h3>Faturamento ano a ano</h3>
+      <p style="font-size:12.5px;color:var(--txt-2);margin:2px 0 12px">
+        Em reais, pela cotação do dia de cada entrada. A seta compara com o
+        mesmo mês do ano anterior. Independe do período escolhido acima.</p>
+      <div class="rolar-lado sigiloso"><table class="anual"><thead><tr>
+        <th>Ano</th>${MES_CURTO.map((m) => `<th>${m}</th>`).join('')}
+        <th class="an-tot">Ano</th></tr></thead><tbody>
+        ${anos.map((a) => `<tr>
+          <th>${esc(a.ano)}${a.parcial ? '<small>parcial</small>' : ''}</th>
+          ${a.meses.map((m, i) => {
+    if (!m || !m.total) return '<td class="an-zero">—</td>';
+    const ant = anterior(a.ano, i);
+    return `<td title="${m.qtd} entrada${m.qtd === 1 ? '' : 's'} · ${m.pessoas} pessoa${
+      m.pessoas === 1 ? '' : 's'}">
+            <b>${curto(m.total)}</b>${seta(m.total, ant)}
+            <span class="an-barra" style="width:${Math.round((m.total / pico) * 100)}%"></span></td>`;
+  }).join('')}
+          <td class="an-tot"><b>${curto(a.total)}</b>${
+  a.variacao == null ? '' : `<i class="an-var ${a.variacao >= 0 ? 'sobe' : 'cai'}">${
+    a.variacao >= 0 ? '▲' : '▼'}${Math.abs(a.variacao)}%</i>`}</td>
+        </tr>`).join('')}
+      </tbody></table></div>
+      ${anos.length > 1 && anos[0].parcial && anos[0].variacao_ate_mes != null ? `
+        <p style="font-size:13px;margin:12px 0 0">
+          Até ${MES_CURTO[d.mes_atual - 1]}, ${anos[0].ano} está
+          <b style="color:${anos[0].variacao_ate_mes >= 0 ? 'var(--ok)' : 'var(--erro)'}">${
+  anos[0].variacao_ate_mes >= 0 ? '+' : ''}${anos[0].variacao_ate_mes}%</b>
+          contra o mesmo pedaço de ${anos[1].ano}
+          (${money(anos[0].ate_mes, 'BRL')} contra ${money(anos[1].ate_mes, 'BRL')}).</p>` : ''}
+    </div>`;
+}
+
+/* Número curto para caber na célula: 12.480 vira 12,5 mil. */
+function curto(v) {
+  const n = Number(v) || 0;
+  if (n >= 1000000) return (n / 1000000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mi';
+  if (n >= 1000) return (n / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil';
+  return n.toLocaleString('pt-BR', { maximumFractionDigits: 0 });
 }
 
 function trocarPeriodo(k) {
@@ -5322,7 +5666,9 @@ function pintarRelogiosMenu() {
     const dia = DIA_SEMANA[p.weekday] || '';
     const hoje = partesNoFuso(agora, meu);
     const outroDia = p.day !== hoje.day;
-    return `<div class="${f === meu ? 'aqui' : ''}${dormindo ? ' dormindo' : ''}">
+    // o relógio é o atalho natural para "quem está nessa hora agora"
+    return `<div class="${f === meu ? 'aqui' : ''}${dormindo ? ' dormindo' : ''}"
+      onclick="verFuso('${f}')" title="Ver os pacientes deste fuso">
       <span class="rl-lugar">${esc(rotulo)}</span>
       <span class="rl-hora">${hora}:${p.minute}${
         outroDia ? `<small>${dia} ${p.day}</small>` : dormindo ? '<small>🌙</small>' : ''}</span>

@@ -1083,6 +1083,114 @@ hoje, e busca a cotação daquele dia. Vencimento no futuro é adiantamento: aí
 abre em hoje. Trocando a data na janela, a cotação é buscada de novo para o
 novo dia.
 
+## Alertas alimentares: dispensar
+
+Cada alerta na faixa vermelha tem um **×**. O que veio do formulário se refazia
+a cada abertura da ficha — apagar o texto não resolvia, ele voltava. Dispensar
+guarda a decisão no cadastro (`alertas_ocultos`) e o alerta some sem mexer na
+resposta que o paciente deu. O aviso verde traz **desfazer** por alguns
+segundos.
+
+"Não", "Nenhuma", "Sem restrições" **não viram alerta** — nem vindos do
+formulário nem do campo que o Luca edita, onde a importação os despejou.
+
+## Faturamento ano a ano
+
+Financeiro → tabela **ano a ano**, abaixo do gráfico do período. Uma linha por
+ano, doze colunas. A seta de cada mês compara com **o mesmo mês do ano
+anterior**, que é a comparação que faz sentido num negócio com sazonalidade. O
+ano corrente aparece como *parcial*, e o rodapé compara os dois anos **até o
+mês que já fechou** — comparar ano cheio contra ano pela metade dá queda que
+não existe.
+
+## Parcela: ajustar e excluir
+
+O paciente troca de plano antes de pagar, ou desiste. Cada parcela tem
+**Ajustar** (valor, vencimento, moeda) e **Excluir**. Apagando, as outras são
+renumeradas. Parcela com recebimento lançado só sai com confirmação — esse
+dinheiro sai do faturamento junto. O contrato inteiro também tem **Excluir**, e
+leva parcelas e recebimentos junto (antes deixava recebimento órfão contando no
+painel).
+
+## Anamnese em português
+
+Na aba Anamnese, **Ver em português**. Traduz pergunta e resposta pelo
+**Workers AI da própria conta Cloudflare** e guarda o resultado — a tradução
+não muda, e refazer a cada abertura custaria caro. A resposta original nunca é
+substituída: a tradução sai embaixo, marcada com `pt ·`.
+
+**Precisa do binding.** No Cloudflare Pages → Settings → Bindings, inclua um
+binding do tipo **Workers AI** com o nome **`AI`**. Sem ele o botão diz o que
+falta, em vez de quebrar a ficha.
+
+O quadro azul do topo da anamnese agora traz **TMB e GET** junto da idade, peso
+e altura. Com `*` quando o sexo não foi informado (calcula como feminino).
+
+Respostas com volume (`2 litros`, `500ml`) saem com a conversão ao lado:
+`≈ 67,6 fl oz · 8,5 cups`.
+
+## O que mudou na tela inicial
+
+- Os blocos ficam em **colunas**, não em grade. Recolhendo um, tudo que está
+  embaixo sobe de verdade — antes a linha da grade mantinha a altura do bloco
+  vizinho e sobrava um buraco.
+- O aviso **"Falta acertar a tabela de planos"** saiu do topo. Continua na
+  própria tela de Planos, que é onde se resolve.
+- **Montar plano** saiu do cartão de formulário novo.
+- **Vendeu e falta a ficha** ganhou **Dispensar**: apaga o link de formulário
+  pendente e tira da lista. O cadastro e o contrato continuam.
+- **Renovações em aberto** fala português: "vence em 12 dias" no lugar de
+  "12d · a_abordar", e tem **Renovou** (abre o contrato novo) e **Não vai**.
+
+## Relógios da barra lateral
+
+Cada relógio da coluna azul é clicável e abre **quem está naquele fuso**, com
+a caixa **"Mostrar só os ativos"** marcada. Desmarcando, aparece quem já
+encerrou também.
+
+## Busca por COD
+
+Digitando **só número**, a busca vira busca por COD e casa pelo começo.
+Procurando "201" vinham junto todos os telefones com 201 no meio e o COD certo
+ficava perdido. Letra ou `+` no meio volta a procurar nome, apelido, e-mail e
+telefone.
+
+## Formas de pagamento
+
+**Zelle é o padrão** e o primeiro da lista: a maior parte do que ele recebe vem
+dos EUA. Trocando a moeda, a forma acompanha (dólar → zelle, real → pix) — até
+ele escolher uma forma à mão, e aí o CRM não mexe mais.
+
+## Lançar contrato já recebido: a data
+
+A escolha entre **"tudo numa data só"** e **"cada parcela no próprio
+vencimento"** virou um par de opções, e o campo da data fica sempre na tela.
+Antes era um link que trocava o texto: escolhendo o parcelamento o campo saía
+do caminho e não dava para corrigir o dia.
+
+## Apagar paciente
+
+A confirmação é escrever **DELETAR**. Era o nome completo — em cadastro dobrado
+o nome é o mesmo dos dois lados, e ele apaga vários seguidos.
+
+## Compromisso concluído
+
+As caixinhas de **plano alimentar** e **treino** aparecem dentro do próprio
+compromisso no instante em que ele marca "realizado". Era uma segunda janela
+depois de salvar: dois cliques a mais em todo atendimento concluído.
+
+## Quem chega pelo link
+
+O cadastro criado pelo **link único do formulário** nasce **ativo**, não lead.
+Quem chega por ali já fechou — o link é mandado depois da venda. Como lead,
+sumia da lista de ativos e ele tinha de corrigir um por um.
+
+## Filtro de quem está sem plano
+
+Pacientes → filtro **Plano** → **"— sem plano cadastrado"**. É o traço na
+coluna Plano: ou ninguém lançou o contrato, ou o contrato ficou solto de plano.
+É por aqui que ele acha quem fechou e não teve o dinheiro lançado.
+
 ## Ainda não entra nesta fase
 
 - Portal do paciente

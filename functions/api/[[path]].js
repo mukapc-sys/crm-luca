@@ -118,12 +118,29 @@ function respostaVazia(txt) {
 
 const NAO_E_RESPOSTA = /^(n[ãa]o|nao|nenhum[ao]?|nada|no|none|n\/?a|-+|\.+|0|sem)$/i;
 
+// a mesma normalização que acha repetição serve para reconhecer o dispensado
+const chaveAlerta = (t) => String(t || '').toLowerCase()
+  .normalize('NFD').replace(/[̀-ͯ]/g, '')
+  .replace(/[^a-z0-9]+/g, ' ').trim();
+
 async function alertasDoPaciente(env, pid) {
   const fora = [];
   const p = await talvez(() => env.DB.prepare(
-    'SELECT alertas FROM pacientes WHERE id=?').bind(pid).first(), null);
-  // os que o Luca digitou à mão vêm primeiro: são os que ele ouviu na consulta
+    'SELECT alertas, alertas_ocultos FROM pacientes WHERE id=?').bind(pid).first(), null)
+    || await talvez(() => env.DB.prepare(
+      'SELECT alertas FROM pacientes WHERE id=?').bind(pid).first(), null);
+
+  /* O alerta que nasce do formulário se refaz a cada abertura da ficha, então
+     apagar o texto não resolvia: ele voltava. O que ele dispensa fica guardado
+     aqui, e some da ficha sem mexer na resposta que o paciente deu. */
+  let ocultos = new Set();
+  try { ocultos = new Set(JSON.parse((p && p.alertas_ocultos) || '[]')); } catch { ocultos = new Set(); }
+  /* Os que o Luca digitou à mão vêm primeiro: são os que ele ouviu na consulta.
+     A importação despejou a resposta do formulário neste mesmo campo, então
+     "Não" e "Nenhuma" entraram como alerta em centenas de fichas — passam pelo
+     mesmo filtro das respostas do formulário. */
   String((p && p.alertas) || '').split('\n').map((x) => x.trim()).filter(Boolean)
+    .filter((t) => !NAO_E_RESPOSTA.test(t) && !respostaVazia(t))
     .forEach((texto) => fora.push({ texto, de: 'luca' }));
 
   const ana = await talvez(() => env.DB.prepare(
@@ -153,10 +170,8 @@ async function alertasDoPaciente(env, pid) {
      vezes. Fica a primeira — a do Luca, que é a que ele consegue editar. */
   const vistos = new Set();
   return fora.filter((a) => {
-    const chave = String(a.texto).toLowerCase()
-      .normalize('NFD').replace(/[̀-ͯ]/g, '')   // acento não cria duplicata
-      .replace(/[^a-z0-9]+/g, ' ').trim();
-    if (!chave || vistos.has(chave)) return false;
+    const chave = chaveAlerta(a.texto);   // acento não cria duplicata
+    if (!chave || vistos.has(chave) || ocultos.has(chave)) return false;
     vistos.add(chave);
     return true;
   });
@@ -923,18 +938,22 @@ export async function onRequest(context) {
         const kgIni = b.peso_kg && num(b.peso_kg) > 0 ? num(b.peso_kg) : null;
         /* O cadastro nasce completo aqui: é o paciente que preenche, então
            peso inicial e data de início já entram com ele. Banco sem essas
-           colunas cai no insert antigo e nada trava. */
+           colunas cai no insert antigo e nada trava.
+
+           Nasce ATIVO, não lead: quem chega pelo link único já é paciente do
+           Luca — ele manda o link depois de fechar. Entrando como lead, sumia
+           da lista de ativos e ele tinha de ir lá mudar um por um. */
         const r = await talvez(() => env.DB.prepare(
           `INSERT INTO pacientes (cod,nome,pais,cidade,fuso,email,telefone,instagram,nascimento,objetivo,
                altura_cm,sexo,profissao,status,indicacao,peso_inicial_kg,inicio_em)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'lead', ?,?,?)`
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'ativo', ?,?,?)`
         ).bind(cod, nome, pais, cidade || null, fuso, email, telefone, b.instagram || null,
           b.nascimento || null, b.objetivo || null, b.altura_cm ? num(b.altura_cm) : null,
           sexo, b.profissao || null, b.indicacao || null, kgIni, hoje()).run(), null);
         const rr = r || await env.DB.prepare(
           `INSERT INTO pacientes (cod,nome,pais,cidade,fuso,email,telefone,instagram,nascimento,objetivo,
                altura_cm,sexo,profissao,status,indicacao)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'lead', ?)`
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'ativo', ?)`
         ).bind(cod, nome, pais, cidade || null, fuso, email, telefone, b.instagram || null,
           b.nascimento || null, b.objetivo || null, b.altura_cm ? num(b.altura_cm) : null,
           sexo, b.profissao || null, b.indicacao || null).run();
@@ -1137,7 +1156,7 @@ export async function onRequest(context) {
 
       const renovar = await env.DB.prepare(
         `SELECT n.id, n.etapa, n.proximo_contato, n.valor_previsto, n.moeda,
-                c.data_final, c.codigo_plano,
+                c.data_final, c.codigo_plano, c.valor_cobrado, c.moeda moeda_contrato,
                 pa.id paciente_id, pa.nome, pa.apelido, pa.cod, pa.telefone
            FROM negociacoes n
            JOIN pacientes pa ON pa.id=n.paciente_id
@@ -1641,6 +1660,14 @@ export async function onRequest(context) {
           o_que: 'desconto do app no pagamento',
           tabelas: [],
           colunas: [['pagamentos', 'desconto']] },
+        { migracao: 'migrate-13.sql',
+          o_que: 'dispensar alerta alimentar que veio do formulário',
+          tabelas: [],
+          colunas: [['pacientes', 'alertas_ocultos']] },
+        { migracao: 'migrate-14.sql',
+          o_que: 'guardar a tradução da anamnese em português',
+          tabelas: [],
+          colunas: [['anamneses', 'traducao']] },
       ];
       const existe = await env.DB.prepare(
         "SELECT name FROM sqlite_master WHERE type='table'").all();
@@ -2213,9 +2240,13 @@ export async function onRequest(context) {
       const id = seg[1];
       const p = await env.DB.prepare('SELECT * FROM pacientes WHERE id=?').bind(id).first();
       if (!p) return bad('Paciente não encontrado.', 404);
-      const dito = String((body && body.confirmar) || '').trim().toLowerCase();
-      if (!dito || dito !== String(p.nome || '').trim().toLowerCase()) {
-        return bad('Para apagar, escreva o nome do paciente exatamente como está na ficha.');
+      /* Era o nome completo digitado. Em cadastro dobrado o nome é o mesmo dos
+         dois lados e ele apaga vários seguidos: copiar e colar o nome virava a
+         parte demorada, e digitar errado o nome certo não protege ninguém.
+         "DELETAR" continua sendo um ato deliberado e não se confunde. */
+      const dito = String((body && body.confirmar) || '').trim().toUpperCase();
+      if (dito !== 'DELETAR') {
+        return bad('Para apagar, escreva DELETAR.');
       }
       const apagados = {};
       for (const tb of TABELAS_DO_PACIENTE) {
@@ -2293,6 +2324,46 @@ export async function onRequest(context) {
 
     // link de anamnese com token: usado para mandar o formulário a quem já
     // é cliente, sem criar paciente novo nem precisar casar por nome
+    /* Dispensar um alerta que veio do formulário. O texto da resposta do
+       paciente não é tocado: some só da faixa vermelha da ficha. `voltar`
+       desfaz, para quando ele dispensa o errado. */
+    if (rota.startsWith('/pacientes/') && seg[2] === 'alerta' && metodo === 'POST') {
+      const id = seg[1];
+      const chave = chaveAlerta(body.texto);
+      if (!chave) return bad('Informe qual alerta.');
+      const p = await talvez(() => env.DB.prepare(
+        'SELECT alertas, alertas_ocultos FROM pacientes WHERE id=?').bind(id).first(), null);
+      if (!p) return bad('Paciente não encontrado.', 404);
+      let ocultos = [];
+      try { ocultos = JSON.parse(p.alertas_ocultos || '[]'); } catch { ocultos = []; }
+      ocultos = ocultos.filter((x) => x !== chave);
+      if (!body.voltar) ocultos.push(chave);
+
+      /* O alerta pode estar nos dois lugares: na resposta do formulário e,
+         copiado pela importação, no campo que ele edita. Some dos dois. */
+      let texto = String(p.alertas || '');
+      if (!body.voltar) {
+        texto = texto.split('\n').filter((l) => chaveAlerta(l) !== chave).join('\n').trim();
+      }
+      const r = await talvez(() => env.DB.prepare(
+        'UPDATE pacientes SET alertas=?, alertas_ocultos=? WHERE id=?')
+        .bind(texto || null, JSON.stringify(ocultos.slice(-200)), id).run(), null);
+      if (!r) return bad('Falta rodar o migrate-13.sql no banco.', 409);
+      return json({ ok: true, ocultos: ocultos.length });
+    }
+
+    /* Tirar alguém de "vendeu e falta a ficha". A lista é feita de quem tem
+       link de formulário aberto e nenhuma anamnese: apagar o link tira da
+       lista e invalida o link pendente, que é o que ele quer dizer com "esse
+       não vai responder". O cadastro e o contrato não são tocados. */
+    if (rota.startsWith('/pacientes/') && seg[2] === 'dispensar-ficha' && metodo === 'POST') {
+      const id = seg[1];
+      const r = await talvez(() => env.DB.prepare(
+        'UPDATE pacientes SET form_token=NULL WHERE id=?').bind(id).run(), null);
+      if (!r) return bad('Não consegui dispensar.', 500);
+      return json({ ok: true });
+    }
+
     if (rota.startsWith('/pacientes/') && seg[2] === 'anamnese-link' && metodo === 'POST') {
       const p = await env.DB.prepare('SELECT id, form_token FROM pacientes WHERE id=?').bind(seg[1]).first();
       if (!p) return bad('Paciente não encontrado.', 404);
@@ -2303,17 +2374,9 @@ export async function onRequest(context) {
       return json({ ok: true, token, caminho: '/form?t=' + token, link: `${base}/?t=${token}` });
     }
 
-    if (rota.startsWith('/pacientes/') && seg.length === 2 && metodo === 'DELETE') {
-      const id = seg[1];
-      await env.DB.batch([
-        env.DB.prepare('DELETE FROM consultas WHERE paciente_id=?').bind(id),
-        env.DB.prepare('DELETE FROM pagamentos WHERE paciente_id=?').bind(id),
-        env.DB.prepare('DELETE FROM parcelas WHERE paciente_id=?').bind(id),
-        env.DB.prepare('DELETE FROM contratos WHERE paciente_id=?').bind(id),
-        env.DB.prepare('DELETE FROM pacientes WHERE id=?').bind(id),
-      ]);
-      return json({ ok: true });
-    }
+    /* Havia aqui uma segunda rota de apagar paciente, mais antiga, que nunca
+       era alcançada (a de cima responde primeiro) e que deixava anamnese,
+       anexos e compromissos órfãos no banco. Removida. */
 
     // ==========================================================
     // ANEXOS — planos de dieta e outros arquivos do paciente
@@ -2593,11 +2656,68 @@ export async function onRequest(context) {
 
     if (rota.startsWith('/contratos/') && metodo === 'DELETE') {
       const id = seg[1];
+      // os recebimentos ficavam órfãos e continuavam contando no faturamento
+      const pcs = await env.DB.prepare('SELECT id FROM parcelas WHERE contrato_id=?')
+        .bind(id).all();
+      for (const x of (pcs.results || [])) {
+        await talvez(() => env.DB.prepare('DELETE FROM pagamentos WHERE parcela_id=?')
+          .bind(x.id).run(), null);
+      }
       await env.DB.batch([
         env.DB.prepare('DELETE FROM parcelas WHERE contrato_id=?').bind(id),
         env.DB.prepare('DELETE FROM contratos WHERE id=?').bind(id),
       ]);
-      return json({ ok: true });
+      return json({ ok: true, parcelas: (pcs.results || []).length });
+    }
+
+    /* ---------- editar e apagar parcela ----------
+       O paciente troca de plano antes de pagar, ou desiste. A parcela já estava
+       lançada e não havia como mexer: sobrava apagar o contrato inteiro e
+       refazer, perdendo o histórico. */
+    if (rota.startsWith('/parcelas/') && seg.length === 2 && metodo === 'PUT') {
+      const id = seg[1]; const b = body;
+      const x = await env.DB.prepare('SELECT * FROM parcelas WHERE id=?').bind(id).first();
+      if (!x) return bad('Parcela não encontrada.', 404);
+      const valor = b.valor != null && b.valor !== '' ? num(b.valor) : Number(x.valor);
+      if (!(valor > 0)) return bad('O valor da parcela tem de ser maior que zero.');
+      await env.DB.prepare(
+        'UPDATE parcelas SET valor=?, vencimento=?, moeda=? WHERE id=?')
+        .bind(valor, b.vencimento || x.vencimento, b.moeda || x.moeda, id).run();
+      // mudou o valor devido: a situação (aberta/parcial/paga) tem de refazer
+      await refazerParcela(id);
+      const nova = await env.DB.prepare('SELECT * FROM parcelas WHERE id=?').bind(id).first();
+      return json({ ok: true, parcela: nova });
+    }
+
+    if (rota.startsWith('/parcelas/') && seg.length === 2 && metodo === 'DELETE') {
+      const id = seg[1];
+      const x = await env.DB.prepare('SELECT * FROM parcelas WHERE id=?').bind(id).first();
+      if (!x) return bad('Parcela não encontrada.', 404);
+      const pg = await env.DB.prepare(
+        'SELECT COUNT(*) n FROM pagamentos WHERE parcela_id=?').bind(id).first();
+      /* Apagar parcela com recebimento lançado some com dinheiro do painel sem
+         aviso. Exige dizer que é isso mesmo. */
+      if (Number(pg && pg.n) > 0 && !body.apagar_pagamentos) {
+        return bad(`Esta parcela tem ${pg.n} recebimento${
+          Number(pg.n) === 1 ? '' : 's'} lançado${Number(pg.n) === 1 ? '' : 's'}.`, 409);
+      }
+      await talvez(() => env.DB.prepare('DELETE FROM pagamentos WHERE parcela_id=?')
+        .bind(id).run(), null);
+      await env.DB.prepare('DELETE FROM parcelas WHERE id=?').bind(id).run();
+      // o total de parcelas do contrato muda: renumera o que sobrou
+      const resto = await env.DB.prepare(
+        'SELECT id FROM parcelas WHERE contrato_id=? ORDER BY vencimento, id')
+        .bind(x.contrato_id).all();
+      const n = (resto.results || []).length;
+      let i = 0;
+      for (const r of (resto.results || [])) {
+        i += 1;
+        await env.DB.prepare('UPDATE parcelas SET numero=?, total=? WHERE id=?')
+          .bind(i, n, r.id).run();
+      }
+      await talvez(() => env.DB.prepare('UPDATE contratos SET qtd_parcelas=? WHERE id=?')
+        .bind(Math.max(1, n), x.contrato_id).run(), null);
+      return json({ ok: true, restantes: n });
     }
 
     // ==========================================================
@@ -2882,6 +3002,55 @@ export async function onRequest(context) {
       }
 
       return json({ card, titulo, nota, linhas: r.results || [] });
+    }
+
+    /* ---------- faturamento ano a ano, mês a mês ----------
+       O painel responde "quanto entrou neste período". Falta a pergunta de
+       trás: dezembro deste ano contra dezembro do ano passado, e como está o
+       ano contra o anterior. Uma linha por ano, uma coluna por mês. */
+    if (rota === '/financeiro/anual' && metodo === 'GET') {
+      const r = await env.DB.prepare(
+        `SELECT substr(data,1,4) ano, substr(data,6,2) mes,
+                COALESCE(SUM(valor_brl),0) total, COUNT(*) qtd,
+                COUNT(DISTINCT paciente_id) pessoas
+           FROM pagamentos
+          WHERE data IS NOT NULL AND length(data)>=7
+          GROUP BY ano, mes ORDER BY ano, mes`).all();
+
+      const anos = new Map();
+      for (const x of (r.results || [])) {
+        if (!anos.has(x.ano)) {
+          anos.set(x.ano, { ano: x.ano, meses: Array(12).fill(null), total: 0, qtd: 0 });
+        }
+        const a = anos.get(x.ano);
+        const i = Number(x.mes) - 1;
+        if (i < 0 || i > 11) continue;
+        a.meses[i] = { total: Number(x.total) || 0, qtd: Number(x.qtd) || 0,
+          pessoas: Number(x.pessoas) || 0 };
+        a.total += Number(x.total) || 0;
+        a.qtd += Number(x.qtd) || 0;
+      }
+
+      /* A comparação do ano corrente contra o anterior só é justa até o mês que
+         já fechou — comparar o ano inteiro contra 11 meses dá queda que não
+         existe. Então vai junto o acumulado até o mesmo mês. */
+      const h = hoje();
+      const anoAtual = h.slice(0, 4);
+      const mesAtual = Number(h.slice(5, 7));
+      const lista = [...anos.values()].sort((a, b) => b.ano.localeCompare(a.ano));
+      for (const a of lista) {
+        a.ate_mes = a.meses.slice(0, mesAtual)
+          .reduce((s, m) => s + (m ? m.total : 0), 0);
+      }
+      for (let i = 0; i < lista.length; i++) {
+        const ant = lista[i + 1];
+        lista[i].variacao = ant && ant.total > 0
+          ? Math.round(((lista[i].total - ant.total) / ant.total) * 1000) / 10 : null;
+        lista[i].variacao_ate_mes = ant && ant.ate_mes > 0
+          ? Math.round(((lista[i].ate_mes - ant.ate_mes) / ant.ate_mes) * 1000) / 10 : null;
+        if (lista[i].ano === anoAtual) lista[i].parcial = true;
+      }
+      return json({ anos: lista, mes_atual: mesAtual, ano_atual: anoAtual });
     }
 
     if (rota === '/financeiro' && metodo === 'GET') {
@@ -3208,6 +3377,63 @@ export async function onRequest(context) {
           ORDER BY a.respondido_em DESC, a.id DESC`).all(), null);
       // banco sem a coluna: ninguém fica esperando aprovação
       return json({ linhas: r ? (r.results || []) : [], tem_coluna: !!r });
+    }
+
+    /* ---------- anamnese em português ----------
+       Metade dos formulários vem em inglês. Ele lê, entende o essencial e
+       perde o detalhe — e é no detalhe que mora a alergia. Traduz pergunta e
+       resposta uma vez e guarda: a tradução não muda, e refazer a cada
+       abertura da ficha custaria caro e demoraria na tela.
+
+       Usa o Workers AI da própria conta Cloudflare (binding "AI"). Sem o
+       binding a rota diz o que falta, em vez de quebrar a ficha. */
+    if (rota.startsWith('/anamneses/') && seg[2] === 'traduzir' && metodo === 'POST') {
+      const id = seg[1];
+      const a = await env.DB.prepare('SELECT * FROM anamneses WHERE id=?').bind(id).first();
+      if (!a) return bad('Anamnese não encontrada.', 404);
+      if (!env.AI) {
+        return bad('Tradutor não conectado. No Cloudflare Pages, em Settings → '
+          + 'Bindings, inclua um binding do tipo Workers AI com o nome AI.', 503);
+      }
+      let dados = {};
+      try { dados = JSON.parse(a.dados || '{}'); } catch { dados = {}; }
+
+      let feito = {};
+      if (!body.refazer) {
+        try { feito = JSON.parse(a.traducao || '{}'); } catch { feito = {}; }
+      }
+
+      /* Pergunta e resposta vão no mesmo pedaço de texto: o modelo acerta mais
+         a resposta curta ("None", "2") quando enxerga o que foi perguntado. */
+      const pedacos = [];
+      for (const [k, v] of Object.entries(dados)) {
+        const txt = String(v == null ? '' : v).trim();
+        if (!txt || txt === 'nan' || feito[k]) continue;
+        if (/^[\d\s.,:/-]+$/.test(txt)) continue;      // número e data não traduzem
+        pedacos.push([k, txt]);
+      }
+      if (!pedacos.length) return json({ ok: true, traducao: feito, novas: 0 });
+
+      let erro = null, novas = 0;
+      for (const [k, txt] of pedacos.slice(0, 60)) {
+        try {
+          const r = await env.AI.run('@cf/meta/m2m100-1.2b', {
+            text: `${k}\n${txt}`, source_lang: 'english', target_lang: 'portuguese' });
+          const saiu = String((r && (r.translated_text || r.response)) || '').trim();
+          // volta "pergunta\nresposta": interessa a resposta
+          const linhas = saiu.split('\n').map((x) => x.trim()).filter(Boolean);
+          const pt = (linhas.length > 1 ? linhas.slice(1).join(' ') : linhas[0]) || '';
+          if (pt && pt.toLowerCase() !== txt.toLowerCase()) { feito[k] = pt; novas += 1; }
+        } catch (e) { erro = String((e && e.message) || e); break; }
+      }
+
+      const ok = await talvez(() => env.DB.prepare(
+        'UPDATE anamneses SET traducao=? WHERE id=?')
+        .bind(JSON.stringify(feito), id).run(), null);
+      if (!ok) return bad('Falta rodar o migrate-14.sql no banco.', 409);
+      if (erro && !novas) return bad('O tradutor não respondeu: ' + erro, 502);
+      return json({ ok: true, traducao: feito, novas, parcial: !!erro,
+        faltam: Math.max(0, pedacos.length - 60) });
     }
 
     if (rota.startsWith('/anamneses/') && seg[2] === 'liberar' && metodo === 'POST') {

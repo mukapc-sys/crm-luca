@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS pacientes (
   inbody_plano TEXT,
   dieta_kcal REAL,
   alertas TEXT,
+  alertas_ocultos TEXT,
   cods_antigos TEXT,
   nomes_antigos TEXT,
   peso_inicial_kg REAL,
@@ -146,7 +147,8 @@ CREATE TABLE IF NOT EXISTS anamneses (
   dados         TEXT,
   extra         TEXT,
   created_at    TEXT NOT NULL DEFAULT (datetime('now')),
-  liberada      INTEGER NOT NULL DEFAULT 1
+  liberada      INTEGER NOT NULL DEFAULT 1,
+  traducao      TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_ana_pac  ON anamneses(paciente_id);
 CREATE INDEX IF NOT EXISTS idx_ana_orfa ON anamneses(paciente_id,nome);

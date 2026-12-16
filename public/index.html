@@ -186,7 +186,9 @@ aside{display:flex;flex-direction:column}
 aside > nav{flex:none}
 #relogios{flex:1;min-height:0;overflow:auto;margin-top:14px;padding-top:12px;
   border-top:1px solid rgba(255,255,255,.13)}
-#relogios > div{padding:7px 2px;border-bottom:1px solid rgba(255,255,255,.07)}
+#relogios > div{padding:7px 2px;border-bottom:1px solid rgba(255,255,255,.07);
+  cursor:pointer;border-radius:7px;transition:background .12s ease}
+#relogios > div:hover{background:rgba(255,255,255,.07)}
 #relogios > div:last-child{border-bottom:0}
 #relogios .rl-lugar{display:block;font-size:11px;font-weight:600;color:#97A9BC;
   text-transform:uppercase;letter-spacing:.05em;line-height:1.3;
@@ -245,6 +247,13 @@ table.evo td.baixou small,table.evo td.subiu small{color:inherit;opacity:.75}
 .zona-perigo{border:2px solid var(--erro);background:linear-gradient(180deg,#FDF1EF,#fff)}
 .zona-perigo h3{color:#93261A}
 /* Bloco do Início que recolhe pela setinha. */
+/* Em grade de 2 colunas, recolher um bloco não encolhia nada: a linha da grade
+   continuava com a altura do bloco vizinho, sobrava um buraco e o que estava
+   embaixo seguia no fim da rolagem. Em colunas, recolher puxa tudo para cima. */
+.blocos-home{column-count:2;column-gap:14px}
+.blocos-home > .bloco-home{break-inside:avoid;-webkit-column-break-inside:avoid;
+  display:inline-block;width:100%;margin:0 0 14px}
+@media(max-width:900px){.blocos-home{column-count:1}}
 .bloco-home h3{cursor:pointer;user-select:none;display:flex;align-items:center;gap:6px}
 .bloco-home h3:hover{color:var(--navy-3)}
 .bloco-home .seta{display:inline-block;transition:transform .16s ease;font-size:12px;
@@ -269,8 +278,40 @@ table.evo td.baixou small,table.evo td.subiu small{color:inherit;opacity:.75}
   font-size:38px;line-height:1}
 @keyframes salvouEntra{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.salvou{animation:none}}
-.alerta.editavel{cursor:pointer}
+.alerta.editavel b{cursor:pointer;font-weight:inherit}
 .alerta.editavel:hover{background:#F9DAD4}
+.alerta-x{text-decoration:none;cursor:pointer;font-size:15px;line-height:1;opacity:.5;
+  padding:0 1px 2px;border-radius:4px;font-weight:700}
+.alerta-x:hover{opacity:1;background:#C0392B;color:#fff}
+/* Tradução fica embaixo da resposta original, nunca no lugar dela: o que o
+   paciente escreveu é o documento, a tradução é leitura. */
+.resp-pt{font-size:13.5px;color:var(--navy-3);margin-top:3px;padding-left:9px;
+  border-left:2px solid var(--navy-3)}
+.resp-pt::before{content:"pt · ";font-size:11px;opacity:.65;font-weight:650}
+small.em-oz{color:var(--txt-2);font-weight:600;margin-left:6px}
+/* Tabela de faturamento ano a ano: 12 meses não cabem na largura do celular,
+   então ela rola de lado com a coluna do ano presa na borda. */
+.rolar-lado{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table.anual{width:100%;border-collapse:collapse;font-size:12.5px;min-width:760px}
+table.anual th,table.anual td{padding:7px 6px;text-align:right;white-space:nowrap}
+table.anual thead th{font-size:11px;text-transform:uppercase;letter-spacing:.4px;
+  color:var(--txt-2);border-bottom:1px solid var(--linha)}
+table.anual tbody th{text-align:left;font-weight:700;position:sticky;left:0;
+  background:var(--card);padding-right:12px}
+table.anual tbody th small{display:block;font-weight:500;font-size:10px;color:var(--txt-2)}
+table.anual tbody tr+tr td,table.anual tbody tr+tr th{border-top:1px solid var(--linha)}
+table.anual td{position:relative}
+table.anual td b{font-weight:650;display:block}
+table.anual td.an-zero{color:var(--linha)}
+table.anual td.an-tot{background:var(--fundo-2);font-weight:700}
+table.anual .an-var{font-style:normal;font-size:10.5px;font-weight:650;display:block;margin-top:1px}
+table.anual .an-var.sobe{color:var(--ok)}
+table.anual .an-var.cai{color:var(--erro)}
+table.anual .an-barra{position:absolute;left:4px;right:auto;bottom:2px;height:2px;
+  background:var(--navy-3);opacity:.45;border-radius:2px}
+.toast-acao{margin-left:12px;background:none;border:1px solid rgba(255,255,255,.45);
+  color:#fff;border-radius:7px;padding:3px 10px;font-size:12.5px;font-weight:650;cursor:pointer}
+.toast-acao:hover{background:rgba(255,255,255,.16)}
 .caderno .alertas{margin:8px 0 0}
 @media print{.alerta{background:#fff;border:1.5px solid #8E2217}}
 
@@ -765,6 +806,6 @@ body.apresentando{overflow:hidden}
 <!-- O ?v= tem que mudar a cada publicação. Ficou em 1 por muito tempo e o
      navegador seguiu servindo o app.js velho depois do deploy: o sistema no ar
      estava novo e a tela do Luca, antiga. Trocar a data aqui a cada entrega. -->
-<script src="/app.js?v=2026-12-06b"></script>
+<script src="/app.js?v=2026-12-16"></script>
 </body>
 </html>
