@@ -161,13 +161,17 @@ async function carregarObjetivos(forcar) {
 const PAISES_BASE = ['Brasil', 'US', 'Portugal', 'Inglaterra', 'Canadá', 'Colômbia', 'Luxemburgo', 'Tchéquia'];
 let PAISES = [...PAISES_BASE];
 const STATUS = ['ativo', 'devendo', 'encerrado', 'parceria', 'lead'];
-/* Zelle na frente: a maior parte do que ele recebe vem dos EUA. O pix vinha
+/* Zelle na frente: 313 dos 424 contratos são USD por zelle. O pix vinha
    primeiro só por ordem alfabética e acabava marcado sozinho em toda venda. */
 const FORMAS = ['zelle', 'pix', 'asaas', 'infinity', 'paypal', 'outro'];
-// a forma que já vem marcada acompanha a moeda da cobrança
+/* Toda venda nova abre em dólar e zelle — é o caso de 3 em cada 4. Quem cobra
+   em real troca a moeda, e a forma acompanha sozinha. */
+const MOEDA_PADRAO = 'USD';
 const formaPadrao = (moeda) => (moeda === 'BRL' ? 'pix' : 'zelle');
 const opcoesForma = (moeda) => FORMAS.map((f) =>
   `<option${f === formaPadrao(moeda) ? ' selected' : ''}>${f}</option>`).join('');
+const opcoesMoeda = (atual) => MOEDAS.map((m) =>
+  `<option${m === (atual || MOEDA_PADRAO) ? ' selected' : ''}>${m}</option>`).join('');
 const MOEDAS = ['BRL', 'USD', 'GBP', 'EUR'];
 
 /* ==========================================================
@@ -1152,11 +1156,11 @@ async function fecharVenda(n) {
         ${PLANOS.filter((p) => p.ativo).map((p) => `<option value="${p.id}" data-dias="${p.dias}" data-brl="${p.preco_brl}" data-usd="${p.preco_usd}"${n.plano_id === p.id ? ' selected' : ''}>${esc(p.codigo)} — ${esc(p.nome)}</option>`).join('')}
       </select></div>
       <div><label>Forma de pagamento</label><select id="fvForma">
-        ${opcoesForma(MOEDAS[0])}</select></div>
+        ${opcoesForma(n.moeda || MOEDA_PADRAO)}</select></div>
       <div><label>Início</label><input id="fvIni" type="date" value="${hojeISO()}"></div>
       <div><label>Término</label><input id="fvFim" type="date"></div>
       <div><label>Moeda</label><select id="fvMoeda">
-        ${MOEDAS.map((m) => `<option${n.moeda === m ? ' selected' : ''}>${m}</option>`).join('')}</select></div>
+        ${opcoesMoeda(n.moeda)}</select></div>
       <div><label>Valor total</label>
         <input id="fvValor" type="number" step="0.01" value="${n.valor_previsto || ''}"></div>
       <div><label>Parcelas</label><input id="fvParc" type="number" min="1" value="1"></div>
@@ -3128,10 +3132,10 @@ async function abrirContrato(pacienteId) {
         })()}
       </select></div>
       <div><label>Forma de pagamento</label><select id="kForma">
-        ${opcoesForma(MOEDAS[0])}</select></div>
+        ${opcoesForma(MOEDA_PADRAO)}</select></div>
       <div><label>Início</label><input id="kIni" type="date" value="${hojeISO()}"></div>
       <div><label>Término</label><input id="kFim" type="date"></div>
-      <div><label>Moeda</label><select id="kMoeda">${MOEDAS.map((m) => `<option>${m}</option>`).join('')}</select></div>
+      <div><label>Moeda</label><select id="kMoeda">${opcoesMoeda()}</select></div>
       <div><label>Valor total cobrado</label><input id="kValor" type="number" step="0.01"></div>
       <div><label>Desconto do app</label><input id="kDesc" type="number" step="0.01" placeholder="0,00">
         <small style="display:block;font-size:12px;color:var(--txt-2);margin-top:4px">
