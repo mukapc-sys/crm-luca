@@ -630,6 +630,38 @@ async function excluirPaciente(id) {
 /* Clicar na hora mostra quem mais está naquele fuso. Serve para agrupar as
    calls do dia: se já vai falar com um de Orlando às 10h de lá, fala com os
    outros na sequência. */
+/* Mudar a situação sem abrir a ficha. Ele encerra vários seguidos nessa
+   limpeza, então grava na hora e oferece desfazer — perguntar "tem certeza"
+   sessenta vezes seguidas seria pior que o erro que evitaria. */
+async function mudarSituacao(pacienteId, novo, alvo) {
+  const antes = alvo ? alvo.dataset.antes : null;
+  let r;
+  try {
+    r = await api(`/pacientes/${pacienteId}/status`, { method: 'POST', body: { status: novo } });
+  } catch (e) {
+    if (alvo && antes) alvo.value = antes;
+    return toast(e.message);
+  }
+  if (alvo) {
+    alvo.className = `sit-sel tag ${novo}`;
+    alvo.dataset.antes = novo;
+    const linha = alvo.closest('tr');
+    if (linha) { linha.classList.add('mudou'); setTimeout(() => linha.classList.remove('mudou'), 1200); }
+  }
+  CACHE.pacientes = null;
+  toast(`${r.de} → ${novo}`, {
+    acao: 'desfazer',
+    aoClicar: async () => {
+      try {
+        await api(`/pacientes/${pacienteId}/status`, { method: 'POST', body: { status: r.de } });
+      } catch (e) { return toast(e.message); }
+      if (alvo) { alvo.value = r.de; alvo.className = `sit-sel tag ${r.de}`; alvo.dataset.antes = r.de; }
+      CACHE.pacientes = null;
+      toast('Desfeito');
+    },
+  });
+}
+
 async function verFuso(fuso) {
   if (!fuso) return;
   const rotulo = (FUSOS_COMUNS.find(([k]) => k === fuso) || [, fuso])[1];
@@ -658,18 +690,40 @@ async function verFuso(fuso) {
         soAtivos ? ' ativo' : ''} neste fuso.</p>`;
       return;
     }
+    /* A coluna do plano é o que faz ele decidir. Ativo com plano que acabou há
+       meses é quase sempre alguém que ele encerrou e não registrou — e sem
+       isso na tela ele teria de abrir ficha por ficha para descobrir. */
+    const venceu = (p) => {
+      const f = String(p.data_final || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(f)) return { txt: 'sem contrato', velho: true };
+      const d = Math.round((new Date(f) - new Date(hojeISO())) / 86400000);
+      if (d >= 0) return { txt: `até ${dataBR(f)}`, velho: false };
+      const meses = Math.floor(Math.abs(d) / 30);
+      return { txt: meses >= 1 ? `acabou há ${meses} ${meses === 1 ? 'mês' : 'meses'}`
+        : `acabou há ${Math.abs(d)} dia${Math.abs(d) === 1 ? '' : 's'}`, velho: true };
+    };
+
     alvo.innerHTML = `
       <p class="dica" style="margin-top:0">${l.length} paciente${l.length === 1 ? '' : 's'}${
-        soAtivos ? ' ativo' + (l.length === 1 ? '' : 's') : ''}.</p>
+  soAtivos ? ' ativo' + (l.length === 1 ? '' : 's') : ''}.
+        A situação muda aqui mesmo, sem abrir a ficha.</p>
       <div class="det-lista"><table><thead><tr>
-        <th>Paciente</th><th>Cidade</th><th>Situação</th><th></th>
-      </tr></thead><tbody>${l.map((p) => `<tr>
+        <th>Paciente</th><th>Cidade</th><th>Plano</th><th>Situação</th><th></th>
+      </tr></thead><tbody>${l.map((p) => {
+    const v = venceu(p);
+    return `<tr data-pac="${p.id}">
         <td>${nomeCompleto(p)}</td>
         <td>${esc(p.cidade || p.pais || '—')}</td>
-        <td><span class="tag ${p.status}">${esc(p.status || '')}</span></td>
+        <td><small class="${v.velho ? 'venceu' : ''}">${esc(v.txt)}</small></td>
+        <td><select class="sit-sel tag ${p.status}" data-pac="${p.id}"
+          data-antes="${esc(p.status || '')}"
+          onchange="mudarSituacao(${p.id},this.value,this)">
+          ${STATUS.map((s) => `<option${s === p.status ? ' selected' : ''}>${s}</option>`).join('')}
+        </select></td>
         <td style="text-align:right"><button class="btn mini ghost"
           onclick="fecharModal(true);abrirPaciente(${p.id})">Ficha</button></td>
-      </tr>`).join('')}</tbody></table></div>`;
+      </tr>`;
+  }).join('')}</tbody></table></div>`;
   }
   $('#fzAtivos').onchange = pintar;
   pintar();
